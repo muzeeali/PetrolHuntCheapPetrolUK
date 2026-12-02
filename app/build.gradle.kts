@@ -54,6 +54,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.fragment.ktx)
 
     // Firebase BoM and Services
@@ -68,6 +69,11 @@ dependencies {
     implementation(libs.play.app.update.ktx)
     implementation(libs.play.review)
     implementation(libs.play.review.ktx)
+
+    // Google Mobile Ads, Meta Audience Network Mediation, and UMP
+    implementation(libs.play.services.ads)
+    implementation(libs.facebook.mediation)
+    implementation(libs.ump)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

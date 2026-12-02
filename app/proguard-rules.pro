@@ -30,3 +30,10 @@
 -keep public class * extends java.lang.Exception
 -keep class com.google.firebase.crashlytics.** { *; }
 -dontwarn com.google.firebase.crashlytics.**
+
+# Google Mobile Ads Mediation & Meta Audience Network
+-keep class com.google.ads.mediation.facebook.** { *; }
+-keep class com.facebook.ads.** { *; }
+-dontwarn com.facebook.ads.**
+-keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.android.ump.** { *; }

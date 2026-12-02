@@ -1,0 +1,14 @@
+{
+  "ads_enabled": true,
+  "banner_enabled": true,
+  "detail_banner_enabled": true,
+  "search_banner_enabled": true,
+  "native_enabled": true,
+  "interstitial_enabled": true,
+  "app_open_enabled": true,
+  "rewarded_enabled": true,
+  "native_interval": 3,
+  "interstitial_action_threshold": 3,
+  "interstitial_cooldown_seconds": 60,
+  "app_open_min_background_seconds": 30
+}

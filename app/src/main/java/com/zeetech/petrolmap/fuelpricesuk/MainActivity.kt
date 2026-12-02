@@ -95,6 +95,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
+import com.zeetech.petrolmap.fuelpricesuk.ads.AdManager
+import com.zeetech.petrolmap.fuelpricesuk.ads.AppOpenAdManager
+import com.zeetech.petrolmap.fuelpricesuk.ads.InterstitialAdManager
+import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolSurface
 import androidx.compose.ui.graphics.toArgb
 
@@ -102,6 +107,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = PreferencesManager(this)
+        AppOpenAdManager.suppressAutoShow = !prefs.hasPromptedLocation && !LocationHelper.hasLocationPermission(this)
+        AdManager.initialize(this) {
+            AppOpenAdManager.onSdkReady(this)
+            InterstitialAdManager.loadAd(this)
+            RewardedAdManager.loadAd(this)
+        }
         enableEdgeToEdge()
         setContent {
             PetrolMapFuelPricesUKTheme {
@@ -197,7 +209,16 @@ fun PetrolMapApp() {
 
     val handleOpenDirections: (Station) -> Unit = { st ->
         if (prefs.rememberNavigationAppChoice && NavigationHelper.isAppInstalled(context, prefs.navigationApp)) {
-            launchNavigation(context, st, prefs.navigationApp)
+            val adConfig = AdConfigManager.currentConfig
+            if (activity != null && adConfig.adsEnabled && adConfig.rewardedEnabled) {
+                RewardedAdManager.showIfReady(
+                    activity = activity,
+                    onRewardEarned = { launchNavigation(context, st, prefs.navigationApp) },
+                    onFallback = { launchNavigation(context, st, prefs.navigationApp) }
+                )
+            } else {
+                launchNavigation(context, st, prefs.navigationApp)
+            }
         } else {
             stationForDirections = st
             showDirectionsDialog = true
@@ -539,6 +560,10 @@ fun PetrolMapApp() {
     }
 
     // Lifecycle Observer: Automatically detects location when returning to app with GPS turned on
+    LaunchedEffect(showFirstLaunch) {
+        AppOpenAdManager.suppressAutoShow = showFirstLaunch
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -688,6 +713,7 @@ fun PetrolMapApp() {
                 prefs.addRecentSearch(loc)
                 recentSearches = prefs.getRecentSearches()
                 showSearchScreen = false
+                activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) }
                 if (loc.isUk) {
                     fetchStations()
                 } else {
@@ -781,7 +807,9 @@ fun PetrolMapApp() {
             BottomNavBar(
                 currentTab = currentTab,
                 onTabSelected = { tab ->
-                    currentTab = tab
+                    if (tab != currentTab) {
+                        currentTab = tab
+                    }
                 }
             )
         }
@@ -820,7 +848,14 @@ fun PetrolMapApp() {
                             centerLat = st.latitude
                             centerLng = st.longitude
                             recenterTrigger++
-                            showStationDetails = true
+                            val act = activity
+                            if (act != null) {
+                                InterstitialAdManager.recordActionAndMaybeShow(act) {
+                                    showStationDetails = true
+                                }
+                            } else {
+                                showStationDetails = true
+                            }
                         },
                         onFuelSelected = { fuel -> onFuelChanged(fuel) },
                         onRadiusSelected = { r -> onRadiusChanged(r) },
@@ -961,7 +996,10 @@ fun PetrolMapApp() {
     if (showFilterSheet) {
         FilterBottomSheet(
             currentRadius = searchRadius,
-            onApply = { newRadius -> onRadiusChanged(newRadius) },
+            onApply = { newRadius ->
+                onRadiusChanged(newRadius)
+                activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) }
+            },
             onDismiss = { showFilterSheet = false }
         )
     }
@@ -970,7 +1008,10 @@ fun PetrolMapApp() {
     if (showSortSheet) {
         SortBottomSheet(
             currentSort = sortMode,
-            onSortSelected = { newSort -> onSortChanged(newSort) },
+            onSortSelected = { newSort ->
+                onSortChanged(newSort)
+                activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) }
+            },
             onDismiss = { showSortSheet = false }
         )
     }

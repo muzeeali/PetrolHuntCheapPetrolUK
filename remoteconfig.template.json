@@ -1,0 +1,151 @@
+{
+  "parameters": {
+    "app_update_type": {
+      "defaultValue": {
+        "value": "immediate"
+      },
+      "description": "Google In-App Update mode: 'immediate', 'flexible', or 'disabled'",
+      "valueType": "STRING"
+    },
+    "fuel_provider_attribution": {
+      "defaultValue": {
+        "value": "Prices sourced via Fuel Finder & CMA Open Data Scheme"
+      },
+      "description": "Required open data attribution",
+      "valueType": "STRING"
+    },
+    "fuel_provider_base_url": {
+      "defaultValue": {
+        "value": "https://www.fuel-finder.service.gov.uk"
+      },
+      "description": "Upstream GOV.UK Fuel Finder portal",
+      "valueType": "STRING"
+    },
+    "fuel_provider_cache_minutes": {
+      "defaultValue": {
+        "value": "15"
+      },
+      "description": "Edge caching TTL in minutes",
+      "valueType": "STRING"
+    },
+    "fuel_provider_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Provider operational switch",
+      "valueType": "STRING"
+    },
+    "fuel_provider_endpoint": {
+      "defaultValue": {
+        "value": "/api/v1/oauth/generate_access_token"
+      },
+      "description": "OAuth 2.0 token endpoint",
+      "valueType": "STRING"
+    },
+    "fuel_provider_name": {
+      "defaultValue": {
+        "value": "fuel_finder"
+      },
+      "description": "Active provider identifier (GOV.UK Fuel Finder)",
+      "valueType": "STRING"
+    },
+    "fuel_provider_version": {
+      "defaultValue": {
+        "value": "2"
+      },
+      "description": "Configuration schema version",
+      "valueType": "STRING"
+    },
+    "worker_api_url": {
+      "defaultValue": {
+        "value": "https://petrol-hunt-api-production.petrol-hunt.workers.dev"
+      },
+      "description": "Production Cloudflare Worker Edge Gateway",
+      "valueType": "STRING"
+    },
+    "ads_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Master kill-switch for all ads",
+      "valueType": "BOOLEAN"
+    },
+    "banner_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Enable anchored adaptive banner on Settings screen",
+      "valueType": "BOOLEAN"
+    },
+    "detail_banner_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Enable banner ad on Station Detail popup",
+      "valueType": "BOOLEAN"
+    },
+    "search_banner_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Enable banner ad on Search Location screen",
+      "valueType": "BOOLEAN"
+    },
+    "native_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Enable native ads in home map station list",
+      "valueType": "BOOLEAN"
+    },
+    "interstitial_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Enable interstitial ads after search/filter/detail actions",
+      "valueType": "BOOLEAN"
+    },
+    "app_open_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Enable App Open ads on cold start and foreground resume",
+      "valueType": "BOOLEAN"
+    },
+    "rewarded_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Enable opt-in Rewarded ad before Get Directions",
+      "valueType": "BOOLEAN"
+    },
+    "native_interval": {
+      "defaultValue": {
+        "value": "3"
+      },
+      "description": "Number of station listings between native ads",
+      "valueType": "NUMBER"
+    },
+    "interstitial_action_threshold": {
+      "defaultValue": {
+        "value": "3"
+      },
+      "description": "Number of map/search/detail actions before showing interstitial ad",
+      "valueType": "NUMBER"
+    },
+    "interstitial_cooldown_seconds": {
+      "defaultValue": {
+        "value": "60"
+      },
+      "description": "Minimum seconds between interstitial ads",
+      "valueType": "NUMBER"
+    },
+    "app_open_min_background_seconds": {
+      "defaultValue": {
+        "value": "30"
+      },
+      "description": "Minimum seconds in background before showing App Open ad on resume",
+      "valueType": "NUMBER"
+    }
+  }
+}

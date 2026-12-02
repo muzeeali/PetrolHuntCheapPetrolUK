@@ -1,5 +1,6 @@
 package com.zeetech.petrolmap.fuelpricesuk.ui.screens
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -21,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
@@ -30,6 +33,8 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
+import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
 import com.zeetech.petrolmap.fuelpricesuk.data.location.NavigationHelper
 import com.zeetech.petrolmap.fuelpricesuk.data.model.NavigationApp
 import com.zeetech.petrolmap.fuelpricesuk.data.model.Station
@@ -210,6 +217,49 @@ fun DirectionsDialog(
                         text = "Remember my choice (don't ask again)",
                         color = PetrolSecondaryText,
                         fontSize = 12.sp
+                    )
+                }
+
+                val adConfig by AdConfigManager.configFlow.collectAsState()
+                val isRewardedReady by RewardedAdManager.isReadyFlow.collectAsState()
+                val showRewardedPrompt = adConfig.adsEnabled && adConfig.rewardedEnabled && isRewardedReady
+                val activity = context as? Activity
+
+                LaunchedEffect(Unit) {
+                    RewardedAdManager.loadAd(context)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        val openDirections = {
+                            onNavAppChanged(selectedNavApp)
+                            onRememberChoiceChanged(rememberChoice)
+                            launchNavigation(context, station, selectedNavApp)
+                            onDismiss()
+                        }
+                        if (activity != null && adConfig.adsEnabled && adConfig.rewardedEnabled) {
+                            RewardedAdManager.showIfReady(
+                                activity = activity,
+                                onRewardEarned = openDirections,
+                                onFallback = openDirections
+                            )
+                        } else {
+                            openDirections()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PetrolBrandGreen,
+                        contentColor = PetrolBackground
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (showRewardedPrompt) "Watch Ad & Get Directions" else "Get Directions",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
                     )
                 }
             }

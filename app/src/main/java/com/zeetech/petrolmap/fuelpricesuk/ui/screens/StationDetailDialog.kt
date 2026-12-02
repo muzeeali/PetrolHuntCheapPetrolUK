@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
+import com.zeetech.petrolmap.fuelpricesuk.ads.BannerAdView
+import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
 import com.zeetech.petrolmap.fuelpricesuk.data.model.FuelType
 import com.zeetech.petrolmap.fuelpricesuk.data.model.Station
 import com.zeetech.petrolmap.fuelpricesuk.data.network.PetrolMapApiClient
@@ -116,12 +120,14 @@ fun StationDetailDialog(
                 .border(1.dp, PetrolBorder, RoundedCornerShape(20.dp)),
             color = PetrolBackground
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(18.dp)
+                ) {
                 // Header with Back button and Station Name
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -415,9 +421,13 @@ fun StationDetailDialog(
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
+                    val adConfig by AdConfigManager.configFlow.collectAsState()
+                    val isRewardedReady by RewardedAdManager.isReadyFlow.collectAsState()
+                    val showRewardedLabel = adConfig.adsEnabled && adConfig.rewardedEnabled && isRewardedReady
+
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Get Directions",
+                        text = if (showRewardedLabel) "Watch Ad & Get Directions" else "Get Directions",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -459,6 +469,22 @@ fun StationDetailDialog(
                 com.zeetech.petrolmap.fuelpricesuk.ui.components.FuelFinderDisclaimer(
                     modifier = Modifier.fillMaxWidth()
                 )
+                }
+
+                val adConfig by AdConfigManager.configFlow.collectAsState()
+                if (adConfig.adsEnabled && adConfig.bannerEnabled && adConfig.detailBannerEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(PetrolBorder)
+                    )
+                    BannerAdView(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                    )
+                }
             }
         }
     }

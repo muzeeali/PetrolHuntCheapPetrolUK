@@ -55,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,8 @@ import com.zeetech.petrolmap.fuelpricesuk.data.model.SortMode
 import com.zeetech.petrolmap.fuelpricesuk.data.model.Station
 import com.zeetech.petrolmap.fuelpricesuk.ui.components.FuelFinderDisclaimer
 import com.zeetech.petrolmap.fuelpricesuk.ui.components.OsmMapView
+import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
+import com.zeetech.petrolmap.fuelpricesuk.ads.NativeAdCard
 import com.zeetech.petrolmap.fuelpricesuk.ui.components.StationCard
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolBackground
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolBorder
@@ -613,6 +616,7 @@ fun MainMapScreen(
                     val cheapestPrice = stations.minOfOrNull { it.price } ?: 0.0
                     val pagedStations = stations.take(visibleStationsLimit)
                     val remainingCount = stations.size - pagedStations.size
+                    val adConfig by AdConfigManager.configFlow.collectAsState()
 
                     LazyColumn(
                         state = listState,
@@ -621,13 +625,25 @@ fun MainMapScreen(
                             .weight(1f),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        items(pagedStations, key = { "${sortMode.name}_${it.id}" }) { station ->
-                            StationCard(
-                                station = station,
-                                isCheapest = station.price <= cheapestPrice + 0.1,
-                                isSelected = selectedStation?.id == station.id,
-                                onClick = { onStationClick(station) }
-                            )
+                        pagedStations.forEachIndexed { index, station ->
+                            item(key = "${sortMode.name}_${station.id}") {
+                                StationCard(
+                                    station = station,
+                                    isCheapest = station.price <= cheapestPrice + 0.1,
+                                    isSelected = selectedStation?.id == station.id,
+                                    onClick = { onStationClick(station) }
+                                )
+                            }
+                            if (adConfig.adsEnabled &&
+                                adConfig.nativeEnabled &&
+                                adConfig.nativeInterval > 0 &&
+                                (index + 1) % adConfig.nativeInterval == 0 &&
+                                index < pagedStations.lastIndex
+                            ) {
+                                item(key = "native_ad_$index") {
+                                    NativeAdCard(modifier = Modifier.fillMaxWidth())
+                                }
+                            }
                         }
 
                         // Load More Stations Button (reveals next 15 on tap)

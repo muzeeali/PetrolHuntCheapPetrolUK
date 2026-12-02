@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeetech.petrolmap.fuelpricesuk.R
+import com.zeetech.petrolmap.fuelpricesuk.ads.BannerAdView
 import com.zeetech.petrolmap.fuelpricesuk.data.local.PreferencesManager
 import com.zeetech.petrolmap.fuelpricesuk.data.model.FuelType
 import com.zeetech.petrolmap.fuelpricesuk.data.model.NavigationApp
@@ -117,9 +118,14 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(PetrolBackground)
-            .padding(horizontal = 16.dp)
-            .verticalScroll(rememberScrollState())
     ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
         Spacer(modifier = Modifier.height(14.dp))
 
         // Header Title & Sync Active in a single row
@@ -538,6 +544,13 @@ Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})
         )
 
         Spacer(modifier = Modifier.height(30.dp))
+        }
+
+        BannerAdView(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+        )
     }
 
     // Clear Data Confirmation Dialog
