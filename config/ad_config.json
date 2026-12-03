@@ -10,5 +10,8 @@
   "native_interval": 3,
   "interstitial_action_threshold": 3,
   "interstitial_cooldown_seconds": 60,
-  "app_open_min_background_seconds": 30
+  "app_open_min_background_seconds": 30,
+  "paywall_enabled": true,
+  "paywall_cooldown_hours": 24,
+  "paywall_skip_first_open": true
 }

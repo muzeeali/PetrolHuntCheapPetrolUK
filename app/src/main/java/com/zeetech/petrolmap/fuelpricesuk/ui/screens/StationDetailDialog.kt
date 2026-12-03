@@ -58,6 +58,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.BannerAdView
 import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import com.zeetech.petrolmap.fuelpricesuk.data.model.FuelType
 import com.zeetech.petrolmap.fuelpricesuk.data.model.Station
 import com.zeetech.petrolmap.fuelpricesuk.data.network.PetrolMapApiClient
@@ -422,8 +423,9 @@ fun StationDetailDialog(
                         modifier = Modifier.size(20.dp)
                     )
                     val adConfig by AdConfigManager.configFlow.collectAsState()
+                    val isPro by BillingManager.isProFlow.collectAsState()
                     val isRewardedReady by RewardedAdManager.isReadyFlow.collectAsState()
-                    val showRewardedLabel = adConfig.adsEnabled && adConfig.rewardedEnabled && isRewardedReady
+                    val showRewardedLabel = !isPro && adConfig.adsEnabled && adConfig.rewardedEnabled && isRewardedReady
 
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(

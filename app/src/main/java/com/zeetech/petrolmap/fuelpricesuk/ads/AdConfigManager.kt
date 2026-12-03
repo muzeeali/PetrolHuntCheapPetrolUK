@@ -81,7 +81,10 @@ object AdConfigManager {
                     "native_interval" to defaults.nativeInterval.toLong(),
                     "interstitial_action_threshold" to defaults.interstitialActionThreshold.toLong(),
                     "interstitial_cooldown_seconds" to defaults.interstitialCooldownSeconds.toLong(),
-                    "app_open_min_background_seconds" to defaults.appOpenMinBackgroundSeconds.toLong()
+                    "app_open_min_background_seconds" to defaults.appOpenMinBackgroundSeconds.toLong(),
+                    "paywall_enabled" to defaults.paywallEnabled,
+                    "paywall_cooldown_hours" to defaults.paywallCooldownHours.toLong(),
+                    "paywall_skip_first_open" to defaults.paywallSkipFirstOpen
                 )
             )
             if (!listenerRegistered) {
@@ -137,7 +140,11 @@ object AdConfigManager {
             interstitialCooldownSeconds = remoteConfig.getLong("interstitial_cooldown_seconds")
                 .toInt().coerceAtLeast(0),
             appOpenMinBackgroundSeconds = remoteConfig.getLong("app_open_min_background_seconds")
-                .toInt().coerceAtLeast(0)
+                .toInt().coerceAtLeast(0),
+            paywallEnabled = remoteConfig.getBoolean("paywall_enabled"),
+            paywallCooldownHours = remoteConfig.getLong("paywall_cooldown_hours")
+                .toInt().coerceAtLeast(0),
+            paywallSkipFirstOpen = remoteConfig.getBoolean("paywall_skip_first_open")
         )
         _configFlow.value = updated
         cacheConfig(updated)
@@ -157,6 +164,9 @@ object AdConfigManager {
             put("interstitial_action_threshold", config.interstitialActionThreshold)
             put("interstitial_cooldown_seconds", config.interstitialCooldownSeconds)
             put("app_open_min_background_seconds", config.appOpenMinBackgroundSeconds)
+            put("paywall_enabled", config.paywallEnabled)
+            put("paywall_cooldown_hours", config.paywallCooldownHours)
+            put("paywall_skip_first_open", config.paywallSkipFirstOpen)
         }.toString()
         prefs?.edit()?.putString(KEY_CACHED_JSON, json)?.apply()
     }

@@ -35,6 +35,7 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.nativead.AdChoicesView
 import com.google.android.gms.ads.nativead.MediaView
 import com.google.android.gms.ads.nativead.NativeAd
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolBorder
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolBrandGreen
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolMutedText
@@ -47,10 +48,11 @@ import com.google.android.gms.ads.nativead.NativeAdView as GmsNativeAdView
 fun NativeAdCard(
     modifier: Modifier = Modifier
 ) {
+    val isPro by BillingManager.isProFlow.collectAsState()
     val config by AdConfigManager.configFlow.collectAsState()
     val isSdkInitialized by AdManager.isSdkInitialized.collectAsState()
 
-    if (!config.adsEnabled || !config.nativeEnabled || !isSdkInitialized) {
+    if (isPro || !config.adsEnabled || !config.nativeEnabled || !isSdkInitialized) {
         return
     }
 

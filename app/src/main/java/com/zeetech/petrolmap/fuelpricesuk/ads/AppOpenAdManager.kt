@@ -15,6 +15,7 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.appopen.AppOpenAd
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import java.util.Date
 
 object AppOpenAdManager : DefaultLifecycleObserver, Application.ActivityLifecycleCallbacks {
@@ -31,9 +32,31 @@ object AppOpenAdManager : DefaultLifecycleObserver, Application.ActivityLifecycl
     private var applicationContext: Context? = null
     private var hasHandledColdStart = false
     private var showOnColdStartLoad = false
+    private var isColdStartCompleted = false
+    private var coldStartCompleteListener: (() -> Unit)? = null
 
     @Volatile
     var suppressAutoShow: Boolean = false
+
+    fun setOnColdStartCompleteListener(listener: () -> Unit) {
+        runOnMain {
+            if (isColdStartCompleted) {
+                listener()
+            } else {
+                coldStartCompleteListener = listener
+            }
+        }
+    }
+
+    private fun notifyColdStartComplete() {
+        runOnMain {
+            if (isColdStartCompleted) return@runOnMain
+            isColdStartCompleted = true
+            val listener = coldStartCompleteListener
+            coldStartCompleteListener = null
+            listener?.invoke()
+        }
+    }
 
     fun initialize(application: Application) {
         if (applicationContext != null) return
@@ -44,21 +67,29 @@ object AppOpenAdManager : DefaultLifecycleObserver, Application.ActivityLifecycl
 
     fun onSdkReady(activity: Activity) {
         currentActivity = activity
+        if (BillingManager.isProFlow.value) {
+            hasHandledColdStart = true
+            notifyColdStartComplete()
+            return
+        }
         val config = AdConfigManager.currentConfig
         if (!config.adsEnabled || !config.appOpenEnabled) {
             hasHandledColdStart = true
+            notifyColdStartComplete()
             return
         }
         if (!hasHandledColdStart) {
             hasHandledColdStart = true
             if (!suppressAutoShow) {
                 if (isAdAvailable()) {
-                    showAdIfAvailable(activity)
+                    showAdIfAvailable(activity) { notifyColdStartComplete() }
                 } else {
                     showOnColdStartLoad = true
                     loadAd(activity.applicationContext)
                 }
                 return
+            } else {
+                notifyColdStartComplete()
             }
         }
         loadAd(activity.applicationContext)
@@ -66,10 +97,14 @@ object AppOpenAdManager : DefaultLifecycleObserver, Application.ActivityLifecycl
 
     override fun onStop(owner: LifecycleOwner) {
         lastBackgroundTimeMs = SystemClock.elapsedRealtime()
-        showOnColdStartLoad = false
+        if (showOnColdStartLoad) {
+            showOnColdStartLoad = false
+            notifyColdStartComplete()
+        }
     }
 
     override fun onStart(owner: LifecycleOwner) {
+        if (BillingManager.isProFlow.value) return
         val activity = currentActivity ?: return
         val config = AdConfigManager.currentConfig
         if (!config.adsEnabled || !config.appOpenEnabled || suppressAutoShow) return
@@ -90,12 +125,43 @@ object AppOpenAdManager : DefaultLifecycleObserver, Application.ActivityLifecycl
     }
 
     fun loadAd(context: Context? = applicationContext) {
-        val ctx = context?.applicationContext ?: applicationContext ?: return
+        val ctx = context?.applicationContext ?: applicationContext
+        if (ctx == null) {
+            if (showOnColdStartLoad) {
+                showOnColdStartLoad = false
+                notifyColdStartComplete()
+            }
+            return
+        }
         runOnMain {
+            if (BillingManager.isProFlow.value) {
+                if (showOnColdStartLoad) {
+                    showOnColdStartLoad = false
+                    notifyColdStartComplete()
+                }
+                return@runOnMain
+            }
             val config = AdConfigManager.currentConfig
-            if (!config.adsEnabled || !config.appOpenEnabled) return@runOnMain
-            if (!AdManager.isSdkInitialized.value) return@runOnMain
-            if (isLoadingAd || isAdAvailable()) return@runOnMain
+            if (!config.adsEnabled || !config.appOpenEnabled || !AdManager.isSdkInitialized.value) {
+                if (showOnColdStartLoad) {
+                    showOnColdStartLoad = false
+                    notifyColdStartComplete()
+                }
+                return@runOnMain
+            }
+            if (isLoadingAd) return@runOnMain
+            if (isAdAvailable()) {
+                if (showOnColdStartLoad) {
+                    showOnColdStartLoad = false
+                    val activity = currentActivity
+                    if (activity != null && !suppressAutoShow) {
+                        showAdIfAvailable(activity) { notifyColdStartComplete() }
+                    } else {
+                        notifyColdStartComplete()
+                    }
+                }
+                return@runOnMain
+            }
 
             isLoadingAd = true
             val request = AdRequest.Builder().build()
@@ -111,15 +177,20 @@ object AppOpenAdManager : DefaultLifecycleObserver, Application.ActivityLifecycl
                         if (showOnColdStartLoad) {
                             showOnColdStartLoad = false
                             val activity = currentActivity
-                            if (activity != null && !suppressAutoShow) {
-                                showAdIfAvailable(activity)
+                            if (activity != null && !suppressAutoShow && !BillingManager.isProFlow.value) {
+                                showAdIfAvailable(activity) { notifyColdStartComplete() }
+                            } else {
+                                notifyColdStartComplete()
                             }
                         }
                     }
 
                     override fun onAdFailedToLoad(loadAdError: LoadAdError) {
                         isLoadingAd = false
-                        showOnColdStartLoad = false
+                        if (showOnColdStartLoad) {
+                            showOnColdStartLoad = false
+                            notifyColdStartComplete()
+                        }
                     }
                 }
             )
@@ -128,6 +199,10 @@ object AppOpenAdManager : DefaultLifecycleObserver, Application.ActivityLifecycl
 
     fun showAdIfAvailable(activity: Activity, onShowComplete: () -> Unit = {}) {
         runOnMain {
+            if (BillingManager.isProFlow.value) {
+                onShowComplete()
+                return@runOnMain
+            }
             if (activity.isFinishing || activity.isDestroyed) {
                 onShowComplete()
                 return@runOnMain

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import com.zeetech.petrolmap.fuelpricesuk.data.location.NavigationHelper
 import com.zeetech.petrolmap.fuelpricesuk.data.model.NavigationApp
 import com.zeetech.petrolmap.fuelpricesuk.data.model.Station
@@ -221,8 +222,9 @@ fun DirectionsDialog(
                 }
 
                 val adConfig by AdConfigManager.configFlow.collectAsState()
+                val isPro by BillingManager.isProFlow.collectAsState()
                 val isRewardedReady by RewardedAdManager.isReadyFlow.collectAsState()
-                val showRewardedPrompt = adConfig.adsEnabled && adConfig.rewardedEnabled && isRewardedReady
+                val showRewardedPrompt = !isPro && adConfig.adsEnabled && adConfig.rewardedEnabled && isRewardedReady
                 val activity = context as? Activity
 
                 LaunchedEffect(Unit) {

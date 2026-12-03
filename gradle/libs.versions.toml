@@ -20,6 +20,7 @@ playReview = "2.0.2"
 playServicesAds = "24.1.0"
 facebookMediation = "6.22.0.0"
 ump = "3.1.0"
+billing = "8.0.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -54,6 +55,7 @@ play-review-ktx = { group = "com.google.android.play", name = "review-ktx", vers
 play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
 facebook-mediation = { group = "com.google.ads.mediation", name = "facebook", version.ref = "facebookMediation" }
 ump = { group = "com.google.android.ump", name = "user-messaging-platform", version.ref = "ump" }
+billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "billing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

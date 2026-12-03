@@ -11,6 +11,7 @@ import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +28,7 @@ object RewardedAdManager {
     val isReadyFlow: StateFlow<Boolean> = _isReadyFlow.asStateFlow()
 
     val isReady: Boolean
-        get() = rewardedAd != null && !hasShownInSession
+        get() = !BillingManager.isProFlow.value && rewardedAd != null && !hasShownInSession
 
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -40,6 +41,7 @@ object RewardedAdManager {
     fun loadAd(context: Context) {
         val appContext = context.applicationContext
         runOnMain {
+            if (BillingManager.isProFlow.value) return@runOnMain
             val config = AdConfigManager.currentConfig
             if (!config.adsEnabled || !config.rewardedEnabled) return@runOnMain
             if (hasShownInSession) return@runOnMain
@@ -75,6 +77,10 @@ object RewardedAdManager {
         onFallback: () -> Unit = onRewardEarned
     ) {
         runOnMain {
+            if (BillingManager.isProFlow.value) {
+                onFallback()
+                return@runOnMain
+            }
             if (activity.isFinishing || activity.isDestroyed) {
                 onFallback()
                 return@runOnMain

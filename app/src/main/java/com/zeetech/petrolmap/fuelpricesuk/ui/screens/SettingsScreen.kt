@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeetech.petrolmap.fuelpricesuk.R
 import com.zeetech.petrolmap.fuelpricesuk.ads.BannerAdView
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import com.zeetech.petrolmap.fuelpricesuk.data.local.PreferencesManager
 import com.zeetech.petrolmap.fuelpricesuk.data.model.FuelType
 import com.zeetech.petrolmap.fuelpricesuk.data.model.NavigationApp
@@ -106,10 +109,12 @@ fun SettingsScreen(
     onLocationPermissionClick: () -> Unit,
     onRefreshPrices: () -> Unit,
     onClearSavedData: () -> Unit,
+    onUpgradeClick: () -> Unit = {},
     prefs: PreferencesManager? = null
 ) {
     val context = LocalContext.current
     val effectivePrefs = prefs ?: remember(context) { PreferencesManager(context) }
+    val isPro by BillingManager.isProFlow.collectAsState()
     var showClearConfirm by remember { mutableStateOf(false) }
     var infoDialogTitle by remember { mutableStateOf<String?>(null) }
     var infoDialogMessage by remember { mutableStateOf<String?>(null) }
@@ -219,6 +224,88 @@ fun SettingsScreen(
                         text = "v${com.zeetech.petrolmap.fuelpricesuk.BuildConfig.VERSION_NAME}",
                         color = PetrolBrandGreen,
                         fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Petrol Map Pro Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = PetrolSurfaceElevated),
+            shape = RoundedCornerShape(16.dp),
+            border = CardDefaults.outlinedCardBorder().copy(
+                brush = androidx.compose.ui.graphics.SolidColor(
+                    if (isPro) PetrolBrandGreen.copy(alpha = 0.5f) else PetrolBorder
+                )
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PetrolBrandGreen.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WorkspacePremium,
+                        contentDescription = "Petrol Map Pro",
+                        tint = PetrolBrandGreen,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isPro) "Petrol Map Pro Active" else "Go Ad-Free with Petrol Map Pro",
+                        color = PetrolPrimaryText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isPro) "All ads are removed" else "Includes 7-day free trial · Monthly & Yearly",
+                        color = PetrolSecondaryText,
+                        fontSize = 12.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isPro) PetrolSurface else PetrolBrandGreen)
+                        .then(
+                            if (isPro) {
+                                Modifier.border(1.dp, PetrolBorder, RoundedCornerShape(10.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .applePressEffect(
+                            scaleOnPress = 0.96f,
+                            onClick = {
+                                if (isPro) {
+                                    BillingManager.openManageSubscriptions(context)
+                                } else {
+                                    onUpgradeClick()
+                                }
+                            }
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = if (isPro) "Manage" else "Upgrade",
+                        color = if (isPro) PetrolPrimaryText else PetrolBackground,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }

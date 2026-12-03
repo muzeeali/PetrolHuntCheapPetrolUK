@@ -11,6 +11,7 @@ import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 
 object InterstitialAdManager {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -30,6 +31,7 @@ object InterstitialAdManager {
     fun loadAd(context: Context) {
         val appContext = context.applicationContext
         runOnMain {
+            if (BillingManager.isProFlow.value) return@runOnMain
             val config = AdConfigManager.currentConfig
             if (!config.adsEnabled || !config.interstitialEnabled) return@runOnMain
             if (!AdManager.isSdkInitialized.value) return@runOnMain
@@ -56,6 +58,10 @@ object InterstitialAdManager {
     }
 
     fun recordActionAndMaybeShow(activity: Activity, onComplete: () -> Unit = {}) {
+        if (BillingManager.isProFlow.value) {
+            onComplete()
+            return
+        }
         val config = AdConfigManager.currentConfig
         if (!config.adsEnabled || !config.interstitialEnabled) {
             onComplete()
@@ -78,6 +84,10 @@ object InterstitialAdManager {
 
     fun showIfReady(activity: Activity, onComplete: () -> Unit = {}) {
         runOnMain {
+            if (BillingManager.isProFlow.value) {
+                onComplete()
+                return@runOnMain
+            }
             if (activity.isFinishing || activity.isDestroyed) {
                 onComplete()
                 return@runOnMain

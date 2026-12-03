@@ -100,6 +100,8 @@ import com.zeetech.petrolmap.fuelpricesuk.ads.AdManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.AppOpenAdManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.InterstitialAdManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
+import com.zeetech.petrolmap.fuelpricesuk.billing.PaywallScheduler
+import com.zeetech.petrolmap.fuelpricesuk.ui.screens.PaywallDialog
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolSurface
 import androidx.compose.ui.graphics.toArgb
 
@@ -206,6 +208,16 @@ fun PetrolMapApp() {
     var showStationDetails by remember { mutableStateOf(false) }
     var showDirectionsDialog by remember { mutableStateOf(false) }
     var stationForDirections by remember { mutableStateOf<Station?>(null) }
+    var showPaywallDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        AppOpenAdManager.setOnColdStartCompleteListener {
+            if (PaywallScheduler.shouldShowOnColdStart(showFirstLaunch)) {
+                PaywallScheduler.markPaywallShown()
+                showPaywallDialog = true
+            }
+        }
+    }
 
     val handleOpenDirections: (Station) -> Unit = { st ->
         if (prefs.rememberNavigationAppChoice && NavigationHelper.isAppInstalled(context, prefs.navigationApp)) {
@@ -949,6 +961,7 @@ fun PetrolMapApp() {
                             stations = emptyList()
                             lastUpdatedTime = null
                         },
+                        onUpgradeClick = { showPaywallDialog = true },
                         prefs = prefs
                     )
                 }
@@ -1051,6 +1064,13 @@ fun PetrolMapApp() {
                 showDirectionsDialog = false
                 stationForDirections = null
             }
+        )
+    }
+
+    // Petrol Map Pro Paywall Dialog
+    if (showPaywallDialog) {
+        PaywallDialog(
+            onDismiss = { showPaywallDialog = false }
         )
     }
 

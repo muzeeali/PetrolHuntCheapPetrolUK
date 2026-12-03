@@ -6,6 +6,7 @@ import com.google.android.gms.ads.MobileAds
 import com.google.android.ump.ConsentInformation
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +35,11 @@ object AdManager {
                     onReady()
                 }
             }
+        }
+
+        if (BillingManager.isProFlow.value) {
+            notifyReady()
+            return
         }
 
         val consentInformation = UserMessagingPlatform.getConsentInformation(activity)

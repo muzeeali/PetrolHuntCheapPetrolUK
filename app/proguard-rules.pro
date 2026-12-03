@@ -37,3 +37,6 @@
 -dontwarn com.facebook.ads.**
 -keep class com.google.android.gms.ads.** { *; }
 -keep class com.google.android.ump.** { *; }
+
+# Google Play Billing
+-keep class com.android.billingclient.** { *; }

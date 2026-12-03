@@ -18,15 +18,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 
 @Composable
 fun BannerAdView(
     modifier: Modifier = Modifier
 ) {
+    val isPro by BillingManager.isProFlow.collectAsState()
     val config by AdConfigManager.configFlow.collectAsState()
     val isSdkInitialized by AdManager.isSdkInitialized.collectAsState()
 
-    if (!config.adsEnabled || !config.bannerEnabled || !isSdkInitialized) {
+    if (isPro || !config.adsEnabled || !config.bannerEnabled || !isSdkInitialized) {
         return
     }
 

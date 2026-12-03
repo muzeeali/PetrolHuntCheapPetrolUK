@@ -15,8 +15,8 @@ android {
         applicationId = "com.zeetech.petrolmap.fuelpricesuk"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -74,6 +74,9 @@ dependencies {
     implementation(libs.play.services.ads)
     implementation(libs.facebook.mediation)
     implementation(libs.ump)
+
+    // Google Play Billing
+    implementation(libs.billing.ktx)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

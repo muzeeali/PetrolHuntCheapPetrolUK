@@ -14,7 +14,10 @@ data class AdConfig(
     val nativeInterval: Int = 3,
     val interstitialActionThreshold: Int = 3,
     val interstitialCooldownSeconds: Int = 60,
-    val appOpenMinBackgroundSeconds: Int = 30
+    val appOpenMinBackgroundSeconds: Int = 30,
+    val paywallEnabled: Boolean = true,
+    val paywallCooldownHours: Int = 24,
+    val paywallSkipFirstOpen: Boolean = true
 ) {
     companion object {
         fun fromJson(json: String): AdConfig {
@@ -41,7 +44,16 @@ data class AdConfig(
                 appOpenMinBackgroundSeconds = obj.optInt(
                     "app_open_min_background_seconds",
                     defaults.appOpenMinBackgroundSeconds
-                ).coerceAtLeast(0)
+                ).coerceAtLeast(0),
+                paywallEnabled = obj.optBoolean("paywall_enabled", defaults.paywallEnabled),
+                paywallCooldownHours = obj.optInt(
+                    "paywall_cooldown_hours",
+                    defaults.paywallCooldownHours
+                ).coerceAtLeast(0),
+                paywallSkipFirstOpen = obj.optBoolean(
+                    "paywall_skip_first_open",
+                    defaults.paywallSkipFirstOpen
+                )
             )
         }
     }
