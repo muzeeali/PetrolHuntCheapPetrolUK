@@ -38,3 +38,12 @@
 
 # Google Play Billing
 -keep class com.android.billingclient.** { *; }
+
+# AndroidX WorkManager, Room & Startup (used by Play Services Ads / Firebase)
+-keep class androidx.work.** { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class androidx.startup.** { *; }

@@ -105,8 +105,21 @@ import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
 import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import com.zeetech.petrolmap.fuelpricesuk.billing.PaywallScheduler
 import com.zeetech.petrolmap.fuelpricesuk.ui.screens.PaywallDialog
+import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolSecondaryText
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolSurface
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.zIndex
 
 class MainActivity : ComponentActivity() {
 
@@ -688,6 +701,15 @@ fun PetrolMapApp() {
         }
     }
 
+    val isColdStartPending by AppOpenAdManager.isColdStartPendingFlow.collectAsState()
+    val isProForSplash by BillingManager.isProFlow.collectAsState()
+    val adConfigForSplash by AdConfigManager.configFlow.collectAsState()
+    val showColdStartSplash = !showFirstLaunch &&
+        !isProForSplash &&
+        adConfigForSplash.adsEnabled &&
+        adConfigForSplash.appOpenEnabled &&
+        isColdStartPending
+
     // First Launch Screen
     if (showFirstLaunch) {
         FirstLaunchLocationScreen(
@@ -1106,6 +1128,58 @@ fun PetrolMapApp() {
         PaywallDialog(
             onDismiss = { showPaywallDialog = false }
         )
+    }
+
+    // Branded Cold-Start Splash Overlay while App Open ad preloads (max 3.5s)
+    if (showColdStartSplash) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(100f),
+            color = PetrolBackground
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(PetrolBrandGreen.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LocalGasStation,
+                        contentDescription = "Petrol Map UK",
+                        tint = PetrolBrandGreen,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(18.dp))
+                Text(
+                    text = "Petrol Map UK",
+                    color = PetrolPrimaryText,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Loading live UK fuel prices...",
+                    color = PetrolSecondaryText,
+                    fontSize = 13.sp
+                )
+                Spacer(modifier = Modifier.height(22.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.5.dp,
+                    color = PetrolBrandGreen
+                )
+            }
+        }
     }
 
     // Turn On Device GPS Dialog

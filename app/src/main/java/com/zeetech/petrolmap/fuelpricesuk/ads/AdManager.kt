@@ -51,6 +51,12 @@ object AdManager {
         val consentInformation = UserMessagingPlatform.getConsentInformation(activity)
         val params = ConsentRequestParameters.Builder().build()
 
+        // If consent was already granted in a prior session, initialize MobileAds immediately
+        // so App Open ads preload without waiting for UMP's network round-trip.
+        if (consentInformation.canRequestAds()) {
+            initializeMobileAdsSdk(activity.applicationContext, notifyReady)
+        }
+
         val handleConsentComplete = {
             if (consentInformation.canRequestAds()) {
                 initializeMobileAdsSdk(activity.applicationContext, notifyReady)
