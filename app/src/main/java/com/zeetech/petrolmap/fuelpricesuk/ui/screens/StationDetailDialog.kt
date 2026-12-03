@@ -59,6 +59,8 @@ import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.BannerAdView
 import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
 import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
+import com.zeetech.petrolmap.fuelpricesuk.data.local.PreferencesManager
+import com.zeetech.petrolmap.fuelpricesuk.data.location.NavigationHelper
 import com.zeetech.petrolmap.fuelpricesuk.data.model.FuelType
 import com.zeetech.petrolmap.fuelpricesuk.data.model.Station
 import com.zeetech.petrolmap.fuelpricesuk.data.network.PetrolMapApiClient
@@ -83,6 +85,10 @@ fun StationDetailDialog(
     onViewOnMap: (Station) -> Unit
 ) {
     val context = LocalContext.current
+    val prefs = remember(context) { PreferencesManager(context) }
+    val isPro by BillingManager.isProFlow.collectAsState()
+    val adConfig by AdConfigManager.configFlow.collectAsState()
+    val isRewardedReady by RewardedAdManager.isReadyFlow.collectAsState()
 
     var currentPrices by remember(station.id) { mutableStateOf(station.prices) }
     var currentUpdatedDates by remember(station.id) { mutableStateOf(station.fuelUpdatedDates) }
@@ -422,10 +428,10 @@ fun StationDetailDialog(
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
-                    val adConfig by AdConfigManager.configFlow.collectAsState()
-                    val isPro by BillingManager.isProFlow.collectAsState()
-                    val isRewardedReady by RewardedAdManager.isReadyFlow.collectAsState()
-                    val showRewardedLabel = !isPro && adConfig.adsEnabled && adConfig.rewardedEnabled && isRewardedReady
+                    val willLaunchDirectly = remember(prefs) {
+                        prefs.rememberNavigationAppChoice && NavigationHelper.isAppInstalled(context, prefs.navigationApp)
+                    }
+                    val showRewardedLabel = willLaunchDirectly && !isPro && adConfig.adsEnabled && adConfig.rewardedEnabled && isRewardedReady
 
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -473,8 +479,7 @@ fun StationDetailDialog(
                 )
                 }
 
-                val adConfig by AdConfigManager.configFlow.collectAsState()
-                if (adConfig.adsEnabled && adConfig.bannerEnabled && adConfig.detailBannerEnabled) {
+                if (!isPro && adConfig.adsEnabled && adConfig.bannerEnabled && adConfig.detailBannerEnabled) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -484,7 +489,7 @@ fun StationDetailDialog(
                     BannerAdView(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp)
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
                     )
                 }
             }

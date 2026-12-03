@@ -166,8 +166,9 @@ fun MainMapScreen(
             animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
             label = "sheetHeight"
         )
+        val maxFloatingOffset = (availableHeight - 96.dp).coerceAtLeast(88.dp)
         val floatingControlsOffset by animateDpAsState(
-            targetValue = if (isSheetExpanded) (sheetHeight + 10.dp) else 88.dp,
+            targetValue = if (isSheetExpanded) (sheetHeight + 10.dp).coerceAtMost(maxFloatingOffset) else 88.dp,
             animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
             label = "floatingControlsOffset"
         )
@@ -614,7 +615,9 @@ fun MainMapScreen(
                     }
                 } else {
                     val cheapestPrice = stations.minOfOrNull { it.price } ?: 0.0
-                    val pagedStations = stations.take(visibleStationsLimit)
+                    val pagedStations = remember(stations, visibleStationsLimit) {
+                        stations.distinctBy { it.id }.take(visibleStationsLimit)
+                    }
                     val remainingCount = stations.size - pagedStations.size
                     val adConfig by AdConfigManager.configFlow.collectAsState()
 
@@ -641,7 +644,10 @@ fun MainMapScreen(
                                 index < pagedStations.lastIndex
                             ) {
                                 item(key = "native_ad_$index") {
-                                    NativeAdCard(modifier = Modifier.fillMaxWidth())
+                                    NativeAdCard(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        adKey = "native_ad_$index"
+                                    )
                                 }
                             }
                         }

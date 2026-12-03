@@ -93,13 +93,16 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.AdManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.AppOpenAdManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.InterstitialAdManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.RewardedAdManager
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import com.zeetech.petrolmap.fuelpricesuk.billing.PaywallScheduler
 import com.zeetech.petrolmap.fuelpricesuk.ui.screens.PaywallDialog
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolSurface
@@ -172,6 +175,7 @@ fun PetrolMapApp() {
     var isOffline by remember { mutableStateOf(false) }
     var isOutsideUk by remember { mutableStateOf(false) }
     var mapDebounceJob by remember { mutableStateOf<Job?>(null) }
+    var fetchStationsJob by remember { mutableStateOf<Job?>(null) }
     var showLocationDisclosureDialog by remember { mutableStateOf(false) }
     var showNotificationDisclosureDialog by remember { mutableStateOf(false) }
 
@@ -212,9 +216,14 @@ fun PetrolMapApp() {
 
     LaunchedEffect(Unit) {
         AppOpenAdManager.setOnColdStartCompleteListener {
-            if (PaywallScheduler.shouldShowOnColdStart(showFirstLaunch)) {
-                PaywallScheduler.markPaywallShown()
-                showPaywallDialog = true
+            scope.launch {
+                withTimeoutOrNull(3_000L) {
+                    BillingManager.hasCompletedInitialEntitlementCheck.first { it }
+                }
+                if (PaywallScheduler.shouldShowOnColdStart(showFirstLaunch)) {
+                    PaywallScheduler.markPaywallShown()
+                    showPaywallDialog = true
+                }
             }
         }
     }
@@ -258,7 +267,8 @@ fun PetrolMapApp() {
 
     // Function to fetch station prices
     fun fetchStations(isRefresh: Boolean = false) {
-        scope.launch {
+        fetchStationsJob?.cancel()
+        fetchStationsJob = scope.launch {
             if (!UKGeocodingHelper.isInsideUk(centerLat, centerLng)) {
                 isOutsideUk = true
                 stations = emptyList()
@@ -580,6 +590,7 @@ fun PetrolMapApp() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                BillingManager.refreshEntitlements()
                 inAppUpdateManager?.onResumeCheck()
 
                 val hasLoc = LocationHelper.hasLocationPermission(context)
@@ -588,7 +599,7 @@ fun PetrolMapApp() {
                 isLocationDenied = !hasLoc
                 isNotificationGranted = hasNotif
 
-                if (!hasNotif && prefs.fuelAlertsEnabled) {
+                if (!hasNotif && prefs.fuelAlertsEnabled && prefs.hasRequestedNotificationPermission) {
                     prefs.fuelAlertsEnabled = false
                     com.google.firebase.messaging.FirebaseMessaging.getInstance()
                         .unsubscribeFromTopic(com.zeetech.petrolmap.fuelpricesuk.services.PetrolFirebaseMessagingService.TOPIC_UK_FUEL_ALERTS)
@@ -615,14 +626,22 @@ fun PetrolMapApp() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             mapDebounceJob?.cancel()
+            fetchStationsJob?.cancel()
             inAppUpdateManager?.onDestroy()
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
+    var hasCheckedInAppUpdate by remember { mutableStateOf(false) }
+    LaunchedEffect(showFirstLaunch, inAppUpdateManager) {
+        if (!showFirstLaunch && !hasCheckedInAppUpdate && inAppUpdateManager != null) {
+            hasCheckedInAppUpdate = true
+            inAppUpdateManager.checkAndStartUpdate()
+        }
+    }
+
     // Initial Load - Default to current GPS location or ask to turn on GPS, check updates & reviews
     LaunchedEffect(Unit) {
-        inAppUpdateManager?.checkAndStartUpdate()
         if (activity != null) {
             InAppReviewHelper.checkAndPromptReviewIfEligible(activity, prefs)
         }
@@ -651,6 +670,7 @@ fun PetrolMapApp() {
         prefs.fuelType = newFuel
         stations = sortStations(stations, sortMode, newFuel)
         fetchStations(isRefresh = true)
+        activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) }
     }
 
     fun onRadiusChanged(newRadius: Int) {
@@ -807,8 +827,14 @@ fun PetrolMapApp() {
                     selectedFuel = selectedFuel,
                     onFuelSelected = { fuel -> onFuelChanged(fuel) },
                     isRefreshing = isRefreshing,
-                    onRefreshClick = { fetchStations(isRefresh = true) },
-                    onSearchClick = { showSearchScreen = true },
+                    onRefreshClick = {
+                        fetchStations(isRefresh = true)
+                        activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) }
+                    },
+                    onSearchClick = {
+                        activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) { showSearchScreen = true } }
+                            ?: run { showSearchScreen = true }
+                    },
                     isLocationDenied = isLocationDenied,
                     onRequestLocation = { requestGpsWithPermissionPrompt() },
                     isOffline = isOffline
@@ -821,6 +847,7 @@ fun PetrolMapApp() {
                 onTabSelected = { tab ->
                     if (tab != currentTab) {
                         currentTab = tab
+                        activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) }
                     }
                 }
             )
@@ -871,7 +898,10 @@ fun PetrolMapApp() {
                         },
                         onFuelSelected = { fuel -> onFuelChanged(fuel) },
                         onRadiusSelected = { r -> onRadiusChanged(r) },
-                        onSearchClick = { showSearchScreen = true },
+                        onSearchClick = {
+                            activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) { showSearchScreen = true } }
+                                ?: run { showSearchScreen = true }
+                        },
                         onClearPinnedLocation = {
                             isUserPinnedLocation = false
                             pinnedLat = null
@@ -881,7 +911,10 @@ fun PetrolMapApp() {
                         },
                         onFilterClick = { showFilterSheet = true },
                         onSortClick = { showSortSheet = true },
-                        onRefreshClick = { fetchStations(isRefresh = true) },
+                        onRefreshClick = {
+                            fetchStations(isRefresh = true)
+                            activity?.let { InterstitialAdManager.recordActionAndMaybeShow(it) }
+                        },
                         onRecenterClick = {
                             requestGpsWithPermissionPrompt()
                         },
@@ -1042,6 +1075,7 @@ fun PetrolMapApp() {
             onViewOnMap = { st ->
                 centerLat = st.latitude
                 centerLng = st.longitude
+                recenterTrigger++
                 showStationDetails = false
             }
         )

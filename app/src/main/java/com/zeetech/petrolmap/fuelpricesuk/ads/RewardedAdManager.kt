@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
@@ -18,9 +19,11 @@ import kotlinx.coroutines.flow.asStateFlow
 
 object RewardedAdManager {
     private const val TAG = "RewardedAdManager"
+    private const val CACHE_EXPIRY_MS = 4L * 3_600_000L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var rewardedAd: RewardedAd? = null
+    private var loadTimeMs: Long = 0L
     private var isLoading = false
     private var hasShownInSession = false
 
@@ -28,7 +31,12 @@ object RewardedAdManager {
     val isReadyFlow: StateFlow<Boolean> = _isReadyFlow.asStateFlow()
 
     val isReady: Boolean
-        get() = !BillingManager.isProFlow.value && rewardedAd != null && !hasShownInSession
+        get() = !BillingManager.isProFlow.value && isAdAvailable() && !hasShownInSession
+
+    private fun isAdAvailable(): Boolean {
+        return rewardedAd != null && loadTimeMs > 0L &&
+            (SystemClock.elapsedRealtime() - loadTimeMs) < CACHE_EXPIRY_MS
+    }
 
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -46,7 +54,10 @@ object RewardedAdManager {
             if (!config.adsEnabled || !config.rewardedEnabled) return@runOnMain
             if (hasShownInSession) return@runOnMain
             if (!AdManager.isSdkInitialized.value) return@runOnMain
-            if (isLoading || rewardedAd != null) return@runOnMain
+            if (isLoading) return@runOnMain
+            if (isAdAvailable()) return@runOnMain
+            rewardedAd = null
+            _isReadyFlow.value = false
 
             isLoading = true
             RewardedAd.load(
@@ -56,6 +67,7 @@ object RewardedAdManager {
                 object : RewardedAdLoadCallback() {
                     override fun onAdLoaded(ad: RewardedAd) {
                         rewardedAd = ad
+                        loadTimeMs = SystemClock.elapsedRealtime()
                         isLoading = false
                         _isReadyFlow.value = true
                     }
@@ -91,6 +103,14 @@ object RewardedAdManager {
                 return@runOnMain
             }
 
+            if (!isAdAvailable()) {
+                rewardedAd = null
+                _isReadyFlow.value = false
+                loadAd(activity)
+                onFallback()
+                return@runOnMain
+            }
+
             val ad = rewardedAd
             if (ad == null) {
                 loadAd(activity)
@@ -108,6 +128,7 @@ object RewardedAdManager {
 
                 override fun onAdDismissedFullScreenContent() {
                     AdManager.isFullScreenAdShowing = false
+                    AdManager.lastFullScreenAdDismissedMs = SystemClock.elapsedRealtime()
                     if (rewardEarned) {
                         onRewardEarned()
                     } else {

@@ -125,6 +125,7 @@ fun OsmMapView(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.onPause()
+            mapView.onDetach()
         }
     }
 
@@ -265,7 +266,8 @@ private fun createPriceMarkerIcon(
     color: Int,
     isSelected: Boolean
 ): BitmapDrawable {
-    val density = context.resources.displayMetrics.density
+    val appResources = context.applicationContext.resources
+    val density = appResources.displayMetrics.density
     val width = (if (isSelected) 84 * density else 72 * density).toInt()
     val height = (if (isSelected) 40 * density else 34 * density).toInt()
 
@@ -296,11 +298,12 @@ private fun createPriceMarkerIcon(
     val yPos = (height / 2f - (textPaint.descent() + textPaint.ascent()) / 2f)
     canvas.drawText(priceText, width / 2f, yPos, textPaint)
 
-    return BitmapDrawable(context.resources, bitmap)
+    return BitmapDrawable(appResources, bitmap)
 }
 
 private fun createUserLocationIcon(context: Context): BitmapDrawable {
-    val density = context.resources.displayMetrics.density
+    val appResources = context.applicationContext.resources
+    val density = appResources.displayMetrics.density
     val size = (26 * density).toInt()
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
@@ -323,11 +326,12 @@ private fun createUserLocationIcon(context: Context): BitmapDrawable {
     }
     canvas.drawCircle(size / 2f, size / 2f, 3.5f * density, corePaint)
 
-    return BitmapDrawable(context.resources, bitmap)
+    return BitmapDrawable(appResources, bitmap)
 }
 
 private fun createPinnedLocationIcon(context: Context): BitmapDrawable {
-    val density = context.resources.displayMetrics.density
+    val appResources = context.applicationContext.resources
+    val density = appResources.displayMetrics.density
     val width = (32 * density).toInt()
     val height = (44 * density).toInt()
 
@@ -391,5 +395,5 @@ private fun createPinnedLocationIcon(context: Context): BitmapDrawable {
     }
     canvas.drawCircle(headCenterX, headCenterY, 4.5f * density, dotPaint)
 
-    return BitmapDrawable(context.resources, bitmap)
+    return BitmapDrawable(appResources, bitmap)
 }

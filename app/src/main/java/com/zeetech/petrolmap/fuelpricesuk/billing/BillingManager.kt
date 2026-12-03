@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -18,10 +19,21 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.Collections
 import kotlin.math.roundToInt
+
+sealed interface BillingEvent {
+    data object PurchaseSuccess : BillingEvent
+    data object PurchasePending : BillingEvent
+    data class PurchaseError(val message: String) : BillingEvent
+}
 
 data class PlanUiModel(
     val basePlanId: String,
@@ -29,8 +41,10 @@ data class PlanUiModel(
     val priceAmountMicros: Long,
     val priceCurrencyCode: String,
     val billingPeriod: String,
+    val isoBillingPeriod: String = "",
     val hasFreeTrial: Boolean,
     val trialPeriodText: String?,
+    val introPriceText: String? = null,
     val offerId: String?,
     val offerToken: String
 )
@@ -45,16 +59,33 @@ data class SubscriptionPlansState(
 )
 
 object BillingManager {
+    private const val TAG = "BillingManager"
     private const val PREFS_NAME = "billing_prefs"
     private const val KEY_IS_PRO = "is_pro_cached"
+    private const val MAX_ACKNOWLEDGE_ATTEMPTS = 4
+    private const val INITIAL_ACKNOWLEDGE_BACKOFF_MS = 1_000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val connectionLock = Any()
+    private val pendingConnectCallbacks = mutableListOf<() -> Unit>()
+    private val acknowledgingTokens = Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _isProFlow = MutableStateFlow(false)
     val isProFlow: StateFlow<Boolean> = _isProFlow.asStateFlow()
 
     private val _plansFlow = MutableStateFlow(SubscriptionPlansState())
     val plansFlow: StateFlow<SubscriptionPlansState> = _plansFlow.asStateFlow()
+
+    private val _events = MutableSharedFlow<BillingEvent>(extraBufferCapacity = 16)
+    val eventsFlow: SharedFlow<BillingEvent> = _events.asSharedFlow()
+
+    private val _hasCompletedInitialEntitlementCheck = MutableStateFlow(false)
+    val hasCompletedInitialEntitlementCheck: StateFlow<Boolean> =
+        _hasCompletedInitialEntitlementCheck.asStateFlow()
+
+    @Volatile
+    var isBillingFlowActive: Boolean = false
+        private set
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -65,21 +96,30 @@ object BillingManager {
     @Volatile
     private var cachedProductDetails: ProductDetails? = null
 
-    @Volatile
     private var isConnecting = false
 
     private val purchasesUpdatedListener = PurchasesUpdatedListener { billingResult, purchases ->
+        isBillingFlowActive = false
         when (billingResult.responseCode) {
             BillingClient.BillingResponseCode.OK -> {
                 if (purchases != null) {
-                    handlePurchases(purchases)
+                    handlePurchases(purchases, fromPurchaseUpdate = true)
                 }
             }
             BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> {
-                queryActivePurchases()
+                queryActivePurchases { success, hasActivePro ->
+                    if (success && hasActivePro) {
+                        _events.tryEmit(BillingEvent.PurchaseSuccess)
+                    }
+                }
             }
             BillingClient.BillingResponseCode.USER_CANCELED -> Unit
-            else -> Unit
+            else -> {
+                val message = billingResult.debugMessage.ifBlank {
+                    "Purchase failed (${billingResult.responseCode})."
+                }
+                _events.tryEmit(BillingEvent.PurchaseError(message))
+            }
         }
     }
 
@@ -89,55 +129,106 @@ object BillingManager {
         prefs = sharedPrefs
         _isProFlow.value = sharedPrefs.getBoolean(KEY_IS_PRO, false)
 
-        if (billingClient == null) {
-            billingClient = BillingClient.newBuilder(appContext)
-                .setListener(purchasesUpdatedListener)
-                .enablePendingPurchases(
-                    PendingPurchasesParams.newBuilder()
-                        .enableOneTimeProducts()
-                        .enablePrepaidPlans()
-                        .build()
-                )
-                .build()
+        synchronized(connectionLock) {
+            if (billingClient == null) {
+                billingClient = BillingClient.newBuilder(appContext)
+                    .setListener(purchasesUpdatedListener)
+                    .enablePendingPurchases(
+                        PendingPurchasesParams.newBuilder()
+                            .enableOneTimeProducts()
+                            .enablePrepaidPlans()
+                            .build()
+                    )
+                    .build()
+            }
         }
 
         connectIfNeeded()
     }
 
     private fun connectIfNeeded(onConnected: (() -> Unit)? = null) {
-        val client = billingClient ?: return
-        if (client.isReady) {
+        val client = billingClient ?: run {
+            onConnected?.let { cb -> mainHandler.post { cb() } }
+            return
+        }
+
+        var shouldStartConnection = false
+        var invokeImmediately = false
+
+        synchronized(connectionLock) {
+            if (client.isReady) {
+                invokeImmediately = true
+            } else {
+                if (onConnected != null) {
+                    pendingConnectCallbacks.add(onConnected)
+                }
+                if (!isConnecting) {
+                    isConnecting = true
+                    shouldStartConnection = true
+                }
+            }
+        }
+
+        if (invokeImmediately) {
             onConnected?.invoke()
             return
         }
-        if (isConnecting) return
-        isConnecting = true
-        _plansFlow.value = _plansFlow.value.copy(isLoading = true, statusMessage = null)
+
+        if (!shouldStartConnection) return
+
+        _plansFlow.update { it.copy(isLoading = true, statusMessage = null) }
 
         client.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(billingResult: BillingResult) {
-                isConnecting = false
+                val callbacks: List<() -> Unit>
+                synchronized(connectionLock) {
+                    isConnecting = false
+                    callbacks = pendingConnectCallbacks.toList()
+                    pendingConnectCallbacks.clear()
+                }
+
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     queryActivePurchases()
                     queryProductDetails()
-                    onConnected?.invoke()
                 } else {
-                    _plansFlow.value = _plansFlow.value.copy(
-                        isLoading = false,
-                        isStoreReady = false,
-                        statusMessage = "Google Play Billing unavailable (${billingResult.responseCode})."
-                    )
+                    _hasCompletedInitialEntitlementCheck.value = true
+                    _plansFlow.update {
+                        it.copy(
+                            isLoading = false,
+                            isStoreReady = false,
+                            statusMessage = "Google Play Billing unavailable (${billingResult.responseCode})."
+                        )
+                    }
                 }
+                callbacks.forEach { it.invoke() }
             }
 
             override fun onBillingServiceDisconnected() {
-                isConnecting = false
-                _plansFlow.value = _plansFlow.value.copy(
-                    isLoading = false,
-                    isStoreReady = false
-                )
+                val callbacks: List<() -> Unit>
+                synchronized(connectionLock) {
+                    isConnecting = false
+                    callbacks = pendingConnectCallbacks.toList()
+                    pendingConnectCallbacks.clear()
+                }
+                _plansFlow.update {
+                    it.copy(
+                        isLoading = false,
+                        isStoreReady = false
+                    )
+                }
+                callbacks.forEach { it.invoke() }
             }
         })
+    }
+
+    fun refreshEntitlements() {
+        isBillingFlowActive = false
+        val client = billingClient ?: return
+        if (!client.isReady) {
+            connectIfNeeded()
+        } else {
+            queryActivePurchases()
+        }
     }
 
     private fun queryActivePurchases(onComplete: ((Boolean, Boolean) -> Unit)? = null) {
@@ -153,36 +244,109 @@ object BillingManager {
 
         client.queryPurchasesAsync(params) { billingResult, purchasesList ->
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                val hasActivePro = handlePurchases(purchasesList)
+                val hasActivePro = handlePurchases(purchasesList, fromPurchaseUpdate = false)
+                _hasCompletedInitialEntitlementCheck.value = true
                 onComplete?.invoke(true, hasActivePro)
             } else {
+                _hasCompletedInitialEntitlementCheck.value = true
                 onComplete?.invoke(false, _isProFlow.value)
             }
         }
     }
 
-    private fun handlePurchases(purchases: List<Purchase>): Boolean {
+    private fun handlePurchases(
+        purchases: List<Purchase>,
+        fromPurchaseUpdate: Boolean = false
+    ): Boolean {
         var hasActivePro = false
+        var hasPendingPro = false
         for (purchase in purchases) {
-            if (purchase.products.contains(BillingConstants.PRODUCT_ID_PRO) &&
-                purchase.purchaseState == Purchase.PurchaseState.PURCHASED
-            ) {
-                hasActivePro = true
-                if (!purchase.isAcknowledged) {
-                    acknowledgePurchase(purchase)
+            if (!purchase.products.contains(BillingConstants.PRODUCT_ID_PRO)) continue
+            when (purchase.purchaseState) {
+                Purchase.PurchaseState.PURCHASED -> {
+                    hasActivePro = true
+                    if (!purchase.isAcknowledged) {
+                        acknowledgePurchase(purchase)
+                    }
                 }
+                Purchase.PurchaseState.PENDING -> {
+                    hasPendingPro = true
+                }
+                else -> Unit
             }
         }
         updateProStatus(hasActivePro)
+        if (fromPurchaseUpdate) {
+            when {
+                hasActivePro -> _events.tryEmit(BillingEvent.PurchaseSuccess)
+                hasPendingPro -> _events.tryEmit(BillingEvent.PurchasePending)
+            }
+        } else if (hasPendingPro && !hasActivePro) {
+            _events.tryEmit(BillingEvent.PurchasePending)
+        }
         return hasActivePro
     }
 
-    private fun acknowledgePurchase(purchase: Purchase) {
-        val client = billingClient ?: return
+    private fun acknowledgePurchase(purchase: Purchase, attempt: Int = 1) {
+        val token = purchase.purchaseToken
+        if (attempt == 1 && !acknowledgingTokens.add(token)) {
+            return
+        }
+
+        val client = billingClient
+        if (client == null || !client.isReady) {
+            if (attempt < MAX_ACKNOWLEDGE_ATTEMPTS) {
+                scheduleAcknowledgeRetry(purchase, attempt)
+            } else {
+                acknowledgingTokens.remove(token)
+            }
+            return
+        }
+
         val params = AcknowledgePurchaseParams.newBuilder()
-            .setPurchaseToken(purchase.purchaseToken)
+            .setPurchaseToken(token)
             .build()
-        client.acknowledgePurchase(params) { /* Acknowledged asynchronously */ }
+
+        client.acknowledgePurchase(params) { billingResult ->
+            val code = billingResult.responseCode
+            if (code == BillingClient.BillingResponseCode.OK) {
+                acknowledgingTokens.remove(token)
+            } else if (isTransientAcknowledgeError(code) && attempt < MAX_ACKNOWLEDGE_ATTEMPTS) {
+                Log.w(
+                    TAG,
+                    "Acknowledge purchase transient error ($code) on attempt $attempt: ${billingResult.debugMessage}"
+                )
+                scheduleAcknowledgeRetry(purchase, attempt)
+            } else {
+                acknowledgingTokens.remove(token)
+                Log.e(
+                    TAG,
+                    "Acknowledge purchase failed ($code) after $attempt attempt(s): ${billingResult.debugMessage}"
+                )
+            }
+        }
+    }
+
+    private fun isTransientAcknowledgeError(responseCode: Int): Boolean = when (responseCode) {
+        BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE,
+        BillingClient.BillingResponseCode.SERVICE_DISCONNECTED,
+        BillingClient.BillingResponseCode.NETWORK_ERROR,
+        BillingClient.BillingResponseCode.ERROR -> true
+        else -> false
+    }
+
+    private fun scheduleAcknowledgeRetry(purchase: Purchase, attempt: Int) {
+        val delayMs = INITIAL_ACKNOWLEDGE_BACKOFF_MS * (1L shl (attempt - 1))
+        mainHandler.postDelayed({
+            val client = billingClient
+            if (client != null && client.isReady) {
+                acknowledgePurchase(purchase, attempt + 1)
+            } else {
+                connectIfNeeded {
+                    acknowledgePurchase(purchase, attempt + 1)
+                }
+            }
+        }, delayMs)
     }
 
     private fun updateProStatus(isPro: Boolean) {
@@ -193,15 +357,17 @@ object BillingManager {
     fun refreshPlans() {
         val client = billingClient
         if (client == null) {
-            _plansFlow.value = _plansFlow.value.copy(
-                isLoading = false,
-                isStoreReady = false,
-                statusMessage = "Billing is not initialized."
-            )
+            _plansFlow.update {
+                it.copy(
+                    isLoading = false,
+                    isStoreReady = false,
+                    statusMessage = "Billing is not initialized."
+                )
+            }
             return
         }
 
-        _plansFlow.value = _plansFlow.value.copy(isLoading = true, statusMessage = null)
+        _plansFlow.update { it.copy(isLoading = true, statusMessage = null) }
         if (!client.isReady) {
             connectIfNeeded()
         } else {
@@ -213,11 +379,11 @@ object BillingManager {
     private fun queryProductDetails() {
         val client = billingClient ?: return
         if (!client.isReady) {
-            _plansFlow.value = _plansFlow.value.copy(isLoading = false, isStoreReady = false)
+            _plansFlow.update { it.copy(isLoading = false, isStoreReady = false) }
             return
         }
 
-        _plansFlow.value = _plansFlow.value.copy(isLoading = true, statusMessage = null)
+        _plansFlow.update { it.copy(isLoading = true, statusMessage = null) }
 
         val productList = listOf(
             QueryProductDetailsParams.Product.newBuilder()
@@ -231,12 +397,25 @@ object BillingManager {
 
         client.queryProductDetailsAsync(params) { billingResult, queryProductDetailsResult ->
             if (billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
-                _plansFlow.value = SubscriptionPlansState(
-                    isLoading = false,
-                    isStoreReady = false,
-                    statusMessage = "Unable to load subscription plans."
-                )
+                _plansFlow.update {
+                    SubscriptionPlansState(
+                        isLoading = false,
+                        isStoreReady = false,
+                        statusMessage = "Unable to load subscription plans."
+                    )
+                }
                 return@queryProductDetailsAsync
+            }
+
+            if (queryProductDetailsResult.unfetchedProductList.isNotEmpty()) {
+                Log.w(
+                    TAG,
+                    "Unfetched products: ${
+                        queryProductDetailsResult.unfetchedProductList.joinToString {
+                            "${it.productId}:${it.statusCode}"
+                        }
+                    }"
+                )
             }
 
             val productDetails = queryProductDetailsResult.productDetailsList.firstOrNull {
@@ -245,11 +424,13 @@ object BillingManager {
             cachedProductDetails = productDetails
 
             if (productDetails == null) {
-                _plansFlow.value = SubscriptionPlansState(
-                    isLoading = false,
-                    isStoreReady = false,
-                    statusMessage = "Subscriptions will be available once configured in Google Play Console."
-                )
+                _plansFlow.update {
+                    SubscriptionPlansState(
+                        isLoading = false,
+                        isStoreReady = false,
+                        statusMessage = "Subscriptions will be available once configured in Google Play Console."
+                    )
+                }
                 return@queryProductDetailsAsync
             }
 
@@ -258,18 +439,20 @@ object BillingManager {
             val yearlyPlan = extractPlanUiModel(offers, BillingConstants.BASE_PLAN_YEARLY)
             val yearlySavingsPercent = calculateYearlySavingsPercent(monthlyPlan, yearlyPlan)
 
-            _plansFlow.value = SubscriptionPlansState(
-                monthlyPlan = monthlyPlan,
-                yearlyPlan = yearlyPlan,
-                yearlySavingsPercent = yearlySavingsPercent,
-                isLoading = false,
-                isStoreReady = monthlyPlan != null || yearlyPlan != null,
-                statusMessage = if (monthlyPlan == null && yearlyPlan == null) {
-                    "No subscription plans available in Google Play."
-                } else {
-                    null
-                }
-            )
+            _plansFlow.update {
+                SubscriptionPlansState(
+                    monthlyPlan = monthlyPlan,
+                    yearlyPlan = yearlyPlan,
+                    yearlySavingsPercent = yearlySavingsPercent,
+                    isLoading = false,
+                    isStoreReady = monthlyPlan != null || yearlyPlan != null,
+                    statusMessage = if (monthlyPlan == null && yearlyPlan == null) {
+                        "No subscription plans available in Google Play."
+                    } else {
+                        null
+                    }
+                )
+            }
         }
     }
 
@@ -278,6 +461,7 @@ object BillingManager {
         yearlyPlan: PlanUiModel?
     ): Int? {
         if (monthlyPlan == null || yearlyPlan == null) return null
+        if (monthlyPlan.isoBillingPeriod != "P1M" || yearlyPlan.isoBillingPeriod != "P1Y") return null
         if (monthlyPlan.priceAmountMicros <= 0L || yearlyPlan.priceAmountMicros <= 0L) return null
         if (monthlyPlan.priceCurrencyCode != yearlyPlan.priceCurrencyCode) return null
         val annualMonthlyCost = monthlyPlan.priceAmountMicros * 12.0
@@ -305,6 +489,9 @@ object BillingManager {
 
         val freeTrialPhase = phases.firstOrNull { it.priceAmountMicros == 0L }
         val recurringPhase = phases.lastOrNull { it.priceAmountMicros > 0L } ?: phases.lastOrNull() ?: return null
+        val introPhase = phases.firstOrNull {
+            it != recurringPhase && it.priceAmountMicros in 1 until recurringPhase.priceAmountMicros
+        }
 
         return PlanUiModel(
             basePlanId = basePlanId,
@@ -312,8 +499,10 @@ object BillingManager {
             priceAmountMicros = recurringPhase.priceAmountMicros,
             priceCurrencyCode = recurringPhase.priceCurrencyCode,
             billingPeriod = formatBillingPeriod(recurringPhase.billingPeriod),
+            isoBillingPeriod = recurringPhase.billingPeriod,
             hasFreeTrial = freeTrialPhase != null,
             trialPeriodText = freeTrialPhase?.let { formatTrialPeriod(it.billingPeriod) },
+            introPriceText = introPhase?.let { "${it.formattedPrice}/${formatBillingPeriod(it.billingPeriod)}" },
             offerId = preferredOffer.offerId,
             offerToken = preferredOffer.offerToken
         )
@@ -355,7 +544,7 @@ object BillingManager {
     fun launchPurchase(
         activity: Activity,
         basePlanId: String,
-        onMessage: (String) -> Unit
+        onMessage: (String) -> Unit = {}
     ) {
         val details = cachedProductDetails
         val plan = when (basePlanId) {
@@ -366,14 +555,18 @@ object BillingManager {
 
         if (details == null || plan == null) {
             connectIfNeeded()
-            onMessage("Subscriptions will be available once configured in Google Play Console.")
+            val message = "Subscriptions will be available once configured in Google Play Console."
+            _events.tryEmit(BillingEvent.PurchaseError(message))
+            mainHandler.post { onMessage(message) }
             return
         }
 
         val client = billingClient
         if (client == null || !client.isReady) {
             connectIfNeeded()
-            onMessage("Connecting to Google Play Store. Please try again.")
+            val message = "Connecting to Google Play Store. Please try again."
+            _events.tryEmit(BillingEvent.PurchaseError(message))
+            mainHandler.post { onMessage(message) }
             return
         }
 
@@ -387,10 +580,12 @@ object BillingManager {
             .build()
 
         val result = client.launchBillingFlow(activity, billingFlowParams)
-        if (result.responseCode != BillingClient.BillingResponseCode.OK &&
-            result.responseCode != BillingClient.BillingResponseCode.USER_CANCELED
-        ) {
-            onMessage(result.debugMessage.ifBlank { "Unable to start purchase flow." })
+        if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+            isBillingFlowActive = true
+        } else if (result.responseCode != BillingClient.BillingResponseCode.USER_CANCELED) {
+            val message = result.debugMessage.ifBlank { "Unable to start purchase flow." }
+            _events.tryEmit(BillingEvent.PurchaseError(message))
+            mainHandler.post { onMessage(message) }
         }
     }
 

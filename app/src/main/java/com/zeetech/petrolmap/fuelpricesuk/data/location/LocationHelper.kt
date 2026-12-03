@@ -71,12 +71,12 @@ object LocationHelper {
 
     fun isNotificationPermanentlyDenied(activity: Activity?, prefs: PreferencesManager): Boolean {
         if (activity == null) return false
+        if (!prefs.hasRequestedNotificationPermission) return false
         val systemNotificationsEnabled = NotificationManagerCompat.from(activity).areNotificationsEnabled()
         if (!systemNotificationsEnabled) return true
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (hasNotificationPermission(activity)) return false
-            if (!prefs.hasRequestedNotificationPermission) return false
             return !ActivityCompat.shouldShowRequestPermissionRationale(
                 activity,
                 Manifest.permission.POST_NOTIFICATIONS
@@ -235,7 +235,7 @@ object LocationHelper {
                     // A. Fused Client High Accuracy request
                     fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
                         .addOnSuccessListener { loc ->
-                            if (isCompleted.compareAndSet(false, true)) {
+                            if (loc != null && isCompleted.compareAndSet(false, true)) {
                                 cleanup()
                                 if (continuation.isActive) {
                                     continuation.resume(loc)

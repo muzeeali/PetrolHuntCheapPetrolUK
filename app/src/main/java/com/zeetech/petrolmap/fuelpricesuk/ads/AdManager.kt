@@ -19,12 +19,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 object AdManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val isMobileAdsInitializeCalled = AtomicBoolean(false)
+    private val pendingReadyLock = Any()
+    private val pendingReadyListeners = mutableListOf<() -> Unit>()
 
     private val _isSdkInitialized = MutableStateFlow(false)
     val isSdkInitialized: StateFlow<Boolean> = _isSdkInitialized.asStateFlow()
 
     @Volatile
     var isFullScreenAdShowing: Boolean = false
+        internal set
+
+    @Volatile
+    var lastFullScreenAdDismissedMs: Long = 0L
         internal set
 
     fun initialize(activity: Activity, onReady: () -> Unit = {}) {
@@ -45,46 +51,56 @@ object AdManager {
         val consentInformation = UserMessagingPlatform.getConsentInformation(activity)
         val params = ConsentRequestParameters.Builder().build()
 
+        val handleConsentComplete = {
+            if (consentInformation.canRequestAds()) {
+                initializeMobileAdsSdk(activity.applicationContext, notifyReady)
+            } else {
+                notifyReady()
+            }
+        }
+
         consentInformation.requestConsentInfoUpdate(
             activity,
             params,
             {
                 if (activity.isFinishing || activity.isDestroyed) {
-                    if (consentInformation.canRequestAds()) {
-                        initializeMobileAdsSdk(activity.applicationContext, notifyReady)
-                    }
+                    handleConsentComplete()
                     return@requestConsentInfoUpdate
                 }
                 UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) {
-                    if (consentInformation.canRequestAds()) {
-                        initializeMobileAdsSdk(activity.applicationContext, notifyReady)
-                    }
+                    handleConsentComplete()
                 }
             },
             {
-                if (consentInformation.canRequestAds()) {
-                    initializeMobileAdsSdk(activity.applicationContext, notifyReady)
-                }
+                handleConsentComplete()
             }
         )
-
-        if (consentInformation.canRequestAds()) {
-            initializeMobileAdsSdk(activity.applicationContext, notifyReady)
-        }
     }
 
     private fun initializeMobileAdsSdk(context: Context, onReady: () -> Unit) {
-        if (isMobileAdsInitializeCalled.getAndSet(true)) {
+        synchronized(pendingReadyLock) {
             if (_isSdkInitialized.value) {
-                onReady()
+                scope.launch(Dispatchers.Main) { onReady() }
+                return
             }
-            return
+            pendingReadyListeners.add(onReady)
+            if (isMobileAdsInitializeCalled.getAndSet(true)) {
+                return
+            }
         }
 
-        scope.launch {
-            MobileAds.initialize(context) {
-                _isSdkInitialized.value = true
-                onReady()
+        val appContext = context.applicationContext
+        scope.launch(Dispatchers.IO) {
+            MobileAds.initialize(appContext) {
+                val listeners: List<() -> Unit>
+                synchronized(pendingReadyLock) {
+                    _isSdkInitialized.value = true
+                    listeners = pendingReadyListeners.toList()
+                    pendingReadyListeners.clear()
+                }
+                scope.launch(Dispatchers.Main) {
+                    listeners.forEach { it() }
+                }
             }
         }
     }

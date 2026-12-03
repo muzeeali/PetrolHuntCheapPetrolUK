@@ -2,6 +2,7 @@ package com.zeetech.petrolmap.fuelpricesuk.ads
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.ktx.Firebase
 import com.google.firebase.remoteconfig.ConfigUpdate
 import com.google.firebase.remoteconfig.ConfigUpdateListener
@@ -57,18 +58,18 @@ object AdConfigManager {
         }
 
         setupFirebaseRemoteConfig()
-        fetchRemoteConfig()
     }
 
     private fun setupFirebaseRemoteConfig() {
+        var chained = false
         runCatching {
             val remoteConfig = Firebase.remoteConfig
             val defaults = AdConfig()
             val configSettings = remoteConfigSettings {
                 minimumFetchIntervalInSeconds = if (BuildConfig.DEBUG) 0L else 300L
             }
-            remoteConfig.setConfigSettingsAsync(configSettings)
-            remoteConfig.setDefaultsAsync(
+            val settingsTask = remoteConfig.setConfigSettingsAsync(configSettings)
+            val defaultsTask = remoteConfig.setDefaultsAsync(
                 mapOf(
                     "ads_enabled" to defaults.adsEnabled,
                     "banner_enabled" to defaults.bannerEnabled,
@@ -103,6 +104,13 @@ object AdConfigManager {
                     }
                 })
             }
+            Tasks.whenAllComplete(settingsTask, defaultsTask).addOnCompleteListener {
+                fetchRemoteConfig()
+            }
+            chained = true
+        }
+        if (!chained) {
+            fetchGitFallbackConfig()
         }
     }
 

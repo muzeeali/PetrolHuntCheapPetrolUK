@@ -30,8 +30,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdLoader
 import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.nativead.AdChoicesView
 import com.google.android.gms.ads.nativead.MediaView
 import com.google.android.gms.ads.nativead.NativeAd
@@ -43,40 +45,92 @@ import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolPrimaryText
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolSecondaryText
 import com.zeetech.petrolmap.fuelpricesuk.ui.theme.PetrolSurface
 import com.google.android.gms.ads.nativead.NativeAdView as GmsNativeAdView
+import kotlin.math.roundToInt
+
+private object NativeAdPool {
+    private const val MAX_POOL_SIZE = 6
+    private val lock = Any()
+    private val pool = object : LinkedHashMap<Any, NativeAd>(MAX_POOL_SIZE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Any, NativeAd>?): Boolean {
+            val shouldRemove = size > MAX_POOL_SIZE
+            if (shouldRemove) {
+                eldest?.value?.destroy()
+            }
+            return shouldRemove
+        }
+    }
+    private val inFlightKeys = mutableSetOf<Any>()
+
+    fun get(key: Any): NativeAd? = synchronized(lock) { pool[key] }
+
+    fun markInFlight(key: Any): Boolean = synchronized(lock) { inFlightKeys.add(key) }
+
+    fun clearInFlight(key: Any) {
+        synchronized(lock) { inFlightKeys.remove(key) }
+    }
+
+    fun put(key: Any, ad: NativeAd) {
+        val previous = synchronized(lock) {
+            inFlightKeys.remove(key)
+            pool.put(key, ad)
+        }
+        if (previous != null && previous !== ad) {
+            previous.destroy()
+        }
+    }
+
+    fun clear() {
+        val toDestroy = synchronized(lock) {
+            inFlightKeys.clear()
+            pool.values.toList().also { pool.clear() }
+        }
+        toDestroy.forEach { it.destroy() }
+    }
+}
 
 @Composable
 fun NativeAdCard(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    adKey: Any = "default"
 ) {
     val isPro by BillingManager.isProFlow.collectAsState()
     val config by AdConfigManager.configFlow.collectAsState()
     val isSdkInitialized by AdManager.isSdkInitialized.collectAsState()
 
     if (isPro || !config.adsEnabled || !config.nativeEnabled || !isSdkInitialized) {
+        if (isPro || !config.adsEnabled || !config.nativeEnabled) {
+            NativeAdPool.clear()
+        }
         return
     }
 
     val context = LocalContext.current
-    var nativeAd by remember { mutableStateOf<NativeAd?>(null) }
+    var nativeAd by remember(adKey) { mutableStateOf(NativeAdPool.get(adKey)) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(adKey) {
         var disposed = false
-        val adLoader = AdLoader.Builder(context, AdIds.NATIVE)
-            .forNativeAd { ad ->
-                if (disposed) {
-                    ad.destroy()
-                } else {
-                    nativeAd?.destroy()
-                    nativeAd = ad
+        val cached = NativeAdPool.get(adKey)
+        if (cached != null) {
+            nativeAd = cached
+        } else if (NativeAdPool.markInFlight(adKey)) {
+            val adLoader = AdLoader.Builder(context.applicationContext, AdIds.NATIVE)
+                .forNativeAd { ad ->
+                    NativeAdPool.put(adKey, ad)
+                    if (!disposed) {
+                        nativeAd = ad
+                    }
                 }
-            }
-            .build()
-        adLoader.loadAd(AdRequest.Builder().build())
+                .withAdListener(object : AdListener() {
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        NativeAdPool.clearInFlight(adKey)
+                    }
+                })
+                .build()
+            adLoader.loadAd(AdRequest.Builder().build())
+        }
 
         onDispose {
             disposed = true
-            nativeAd?.destroy()
-            nativeAd = null
         }
     }
 
@@ -105,7 +159,7 @@ fun NativeAdCard(
             modifier = Modifier.fillMaxWidth(),
             factory = { ctx ->
                 val density = ctx.resources.displayMetrics.density
-                fun dp(value: Int): Int = (value * density).toInt()
+                fun dp(value: Int): Int = (value * density).roundToInt()
 
                 val adView = GmsNativeAdView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(
@@ -240,14 +294,27 @@ fun NativeAdCard(
                     }
                 }
 
+                val minMediaHeight = dp(120)
                 val mediaView = MediaView(ctx).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        dp(120)
+                        minMediaHeight
                     ).apply {
                         topMargin = dp(8)
                     }
+                    minimumHeight = minMediaHeight
                     visibility = View.GONE
+                    addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
+                        val w = right - left
+                        if (w > 0 && v.visibility == View.VISIBLE) {
+                            val targetH = maxOf(minMediaHeight, (w * 9f / 16f).roundToInt())
+                            val lp = v.layoutParams
+                            if (lp.height != targetH) {
+                                lp.height = targetH
+                                v.post { v.requestLayout() }
+                            }
+                        }
+                    }
                 }
 
                 rootRow.addView(iconView)
@@ -292,11 +359,14 @@ fun NativeAdCard(
                         setImageDrawable(iconDrawable)
                         visibility = if (iconDrawable == null) View.GONE else View.VISIBLE
                     }
+                    val media = loadedAd.mediaContent
                     adView.mediaView?.apply {
-                        val hasMedia = loadedAd.mediaContent?.let {
-                            it.hasVideoContent() || it.mainImage != null
-                        } == true
-                        visibility = if (hasMedia) View.VISIBLE else View.GONE
+                        if (media != null) {
+                            mediaContent = media
+                            visibility = View.VISIBLE
+                        } else {
+                            visibility = View.GONE
+                        }
                     }
                     adView.setNativeAd(loadedAd)
                 }

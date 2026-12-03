@@ -58,28 +58,31 @@ object InterstitialAdManager {
     }
 
     fun recordActionAndMaybeShow(activity: Activity, onComplete: () -> Unit = {}) {
-        if (BillingManager.isProFlow.value) {
-            onComplete()
-            return
-        }
-        val config = AdConfigManager.currentConfig
-        if (!config.adsEnabled || !config.interstitialEnabled) {
-            onComplete()
-            return
-        }
+        runOnMain {
+            if (BillingManager.isProFlow.value) {
+                onComplete()
+                return@runOnMain
+            }
+            val config = AdConfigManager.currentConfig
+            if (!config.adsEnabled || !config.interstitialEnabled) {
+                onComplete()
+                return@runOnMain
+            }
 
-        actionCount++
-        val now = SystemClock.elapsedRealtime()
-        val cooldownElapsed = lastShownTimeMs == 0L ||
-            (now - lastShownTimeMs) >= config.interstitialCooldownSeconds * 1000L
+            actionCount++
+            val now = SystemClock.elapsedRealtime()
+            val lastDismissed = maxOf(lastShownTimeMs, AdManager.lastFullScreenAdDismissedMs)
+            val cooldownElapsed = lastDismissed == 0L ||
+                (now - lastDismissed) >= config.interstitialCooldownSeconds * 1000L
 
-        if (actionCount < config.interstitialActionThreshold || !cooldownElapsed) {
-            if (interstitialAd == null) loadAd(activity)
-            onComplete()
-            return
+            if (actionCount < config.interstitialActionThreshold || !cooldownElapsed) {
+                if (interstitialAd == null) loadAd(activity)
+                onComplete()
+                return@runOnMain
+            }
+
+            showIfReady(activity, onComplete)
         }
-
-        showIfReady(activity, onComplete)
     }
 
     fun showIfReady(activity: Activity, onComplete: () -> Unit = {}) {
@@ -114,6 +117,7 @@ object InterstitialAdManager {
 
                 override fun onAdDismissedFullScreenContent() {
                     AdManager.isFullScreenAdShowing = false
+                    AdManager.lastFullScreenAdDismissedMs = SystemClock.elapsedRealtime()
                     loadAd(activity)
                     onComplete()
                 }

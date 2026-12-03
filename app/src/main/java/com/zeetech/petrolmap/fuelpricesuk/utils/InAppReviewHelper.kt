@@ -31,6 +31,7 @@ object InAppReviewHelper {
         val requestTask = reviewManager.requestReviewFlow()
 
         requestTask.addOnCompleteListener { request ->
+            if (activity.isFinishing || activity.isDestroyed) return@addOnCompleteListener
             if (request.isSuccessful) {
                 val reviewInfo = request.result
                 prefs.markReviewPrompted()
@@ -61,10 +62,13 @@ object InAppReviewHelper {
         val requestTask = reviewManager.requestReviewFlow()
 
         requestTask.addOnCompleteListener { request ->
+            if (activity.isFinishing || activity.isDestroyed) return@addOnCompleteListener
             if (request.isSuccessful) {
-                prefs.markUserRated()
                 val reviewInfo = request.result
                 reviewManager.launchReviewFlow(activity, reviewInfo)
+                    .addOnSuccessListener {
+                        prefs.markUserRated()
+                    }
                     .addOnFailureListener {
                         openPlayStorePage(activity)
                     }
@@ -75,18 +79,25 @@ object InAppReviewHelper {
     }
 
     private fun openPlayStorePage(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
         val packageName = activity.packageName
         try {
             activity.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName"))
             )
         } catch (e: ActivityNotFoundException) {
-            activity.startActivity(
-                Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
+            try {
+                activity.startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
+                    )
                 )
-            )
+            } catch (e2: Exception) {
+                Log.e(TAG, "Failed opening Play Store page", e2)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed opening Play Store market URI", e)
         }
     }
 }

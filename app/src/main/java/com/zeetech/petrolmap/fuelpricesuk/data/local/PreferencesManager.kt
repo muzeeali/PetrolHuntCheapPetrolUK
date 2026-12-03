@@ -263,7 +263,7 @@ class PreferencesManager(context: Context) {
                 val id = obj.optString("id", "")
                 val lat = obj.optDouble("lat", 0.0)
                 val lng = obj.optDouble("lng", 0.0)
-                if (id.isBlank() || lat == 0.0 || lng == 0.0) continue
+                if (id.isBlank() || (lat == 0.0 && lng == 0.0)) continue
 
                 list.add(
                     Station(

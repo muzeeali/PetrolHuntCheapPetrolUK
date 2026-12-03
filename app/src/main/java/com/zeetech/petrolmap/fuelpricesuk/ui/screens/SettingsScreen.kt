@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeetech.petrolmap.fuelpricesuk.R
+import com.zeetech.petrolmap.fuelpricesuk.ads.AdConfigManager
 import com.zeetech.petrolmap.fuelpricesuk.ads.BannerAdView
 import com.zeetech.petrolmap.fuelpricesuk.billing.BillingManager
 import com.zeetech.petrolmap.fuelpricesuk.data.local.PreferencesManager
@@ -115,6 +116,23 @@ fun SettingsScreen(
     val context = LocalContext.current
     val effectivePrefs = prefs ?: remember(context) { PreferencesManager(context) }
     val isPro by BillingManager.isProFlow.collectAsState()
+    val plansState by BillingManager.plansFlow.collectAsState()
+    val proSubtitle = remember(isPro, plansState) {
+        if (isPro) {
+            "All ads are removed"
+        } else {
+            val plans = listOfNotNull(plansState.yearlyPlan, plansState.monthlyPlan)
+            val trialText = plans.firstOrNull { it.hasFreeTrial }?.trialPeriodText
+            val introText = plans.firstOrNull { !it.introPriceText.isNullOrBlank() }?.introPriceText
+            when {
+                !trialText.isNullOrBlank() -> "Includes $trialText · Monthly & Yearly"
+                plans.any { it.hasFreeTrial } -> "Includes free trial · Monthly & Yearly"
+                !introText.isNullOrBlank() -> "Intro offer $introText · Monthly & Yearly"
+                plans.isNotEmpty() -> "Monthly & Yearly plans available"
+                else -> "Remove all ads across map & search"
+            }
+        }
+    }
     var showClearConfirm by remember { mutableStateOf(false) }
     var infoDialogTitle by remember { mutableStateOf<String?>(null) }
     var infoDialogMessage by remember { mutableStateOf<String?>(null) }
@@ -273,7 +291,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isPro) "All ads are removed" else "Includes 7-day free trial · Monthly & Yearly",
+                        text = proSubtitle,
                         color = PetrolSecondaryText,
                         fontSize = 12.sp
                     )
@@ -512,9 +530,15 @@ fun SettingsScreen(
                                 addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
                             }
                             context.startActivity(rateIntent)
-                        } catch (e: Exception) {
-                            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))
-                            context.startActivity(webIntent)
+                        } catch (_: Exception) {
+                            try {
+                                val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$packageName")).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(webIntent)
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Unable to open Google Play Store", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
@@ -532,7 +556,11 @@ fun SettingsScreen(
                             "Find the cheapest petrol & diesel prices across the UK with Petrol Map: https://play.google.com/store/apps/details?id=${context.packageName}"
                         )
                     }
-                    context.startActivity(Intent.createChooser(sendIntent, "Share Petrol Map"))
+                    try {
+                        context.startActivity(Intent.createChooser(sendIntent, "Share Petrol Map"))
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Unable to open share sheet", Toast.LENGTH_SHORT).show()
+                    }
                 }
             )
 
@@ -633,11 +661,20 @@ Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})
         Spacer(modifier = Modifier.height(30.dp))
         }
 
-        BannerAdView(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp)
-        )
+        val adConfig by AdConfigManager.configFlow.collectAsState()
+        if (!isPro && adConfig.adsEnabled && adConfig.bannerEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(PetrolBorder)
+            )
+            BannerAdView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 12.dp)
+            )
+        }
     }
 
     // Clear Data Confirmation Dialog

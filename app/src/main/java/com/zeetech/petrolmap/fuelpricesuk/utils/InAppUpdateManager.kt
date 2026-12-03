@@ -35,7 +35,7 @@ class InAppUpdateManager(activity: Activity) {
         }
         remoteConfig.setConfigSettingsAsync(configSettings)
 
-        // Set in-app default: "immediate" as required
+        // Set in-app default: "flexible" as required
         remoteConfig.setDefaultsAsync(mapOf(KEY_APP_UPDATE_TYPE to DEFAULT_UPDATE_TYPE))
 
         remoteConfig.fetchAndActivate()
@@ -172,6 +172,6 @@ class InAppUpdateManager(activity: Activity) {
     companion object {
         private const val TAG = "InAppUpdate"
         const val KEY_APP_UPDATE_TYPE = "app_update_type"
-        const val DEFAULT_UPDATE_TYPE = "immediate"
+        const val DEFAULT_UPDATE_TYPE = "flexible"
     }
 }

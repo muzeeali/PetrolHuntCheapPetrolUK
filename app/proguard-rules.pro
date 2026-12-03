@@ -19,9 +19,7 @@
 -dontwarn com.google.android.gms.common.annotation.NoNullnessRewrite
 
 # Kotlin Standard Library & Coroutines
--keep class kotlin.** { *; }
 -dontwarn kotlin.**
--keep class kotlinx.** { *; }
 -dontwarn kotlinx.**
 -keepattributes *Annotation*, InnerClasses, EnclosingMethod, Signature
 

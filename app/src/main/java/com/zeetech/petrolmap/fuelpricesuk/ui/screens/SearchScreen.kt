@@ -11,16 +11,18 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -292,7 +294,7 @@ fun SearchScreen(
         ) {
             // Live Search Results
             if (searchResults.isNotEmpty()) {
-                item {
+                item(key = "matches_header") {
                     Text(
                         text = "MATCHES FOR \"${searchQuery.uppercase()}\"",
                         color = PetrolBrandGreen,
@@ -301,7 +303,10 @@ fun SearchScreen(
                     )
                 }
 
-                items(searchResults) { loc ->
+                itemsIndexed(
+                    items = searchResults,
+                    key = { index, loc -> "search_${index}_${loc.latitude}_${loc.longitude}_${loc.name}" }
+                ) { _, loc ->
                     LocationResultRow(
                         location = loc,
                         isRecent = false,
@@ -309,7 +314,7 @@ fun SearchScreen(
                     )
                 }
             } else if (searchQuery.length >= 2 && !isSearching) {
-                item {
+                item(key = "no_results") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -327,7 +332,7 @@ fun SearchScreen(
 
             // Recent Searches Section
             if (searchQuery.isEmpty() && recentSearches.isNotEmpty()) {
-                item {
+                item(key = "recent_header") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -350,7 +355,10 @@ fun SearchScreen(
                     }
                 }
 
-                items(recentSearches) { loc ->
+                itemsIndexed(
+                    items = recentSearches,
+                    key = { index, loc -> "recent_${index}_${loc.latitude}_${loc.longitude}_${loc.name}" }
+                ) { _, loc ->
                     LocationResultRow(
                         location = loc,
                         isRecent = true,
@@ -361,7 +369,7 @@ fun SearchScreen(
 
             // Popular Hubs Section
             if (searchQuery.isEmpty()) {
-                item {
+                item(key = "popular_hubs") {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "POPULAR MOTORWAYS & HUBS",
@@ -396,7 +404,7 @@ fun SearchScreen(
                 }
 
                 // Coverage Info Box
-                item {
+                item(key = "coverage_info") {
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         modifier = Modifier
@@ -437,7 +445,8 @@ fun SearchScreen(
         }
 
         val adConfig by AdConfigManager.configFlow.collectAsState()
-        if (adConfig.adsEnabled && adConfig.bannerEnabled && adConfig.searchBannerEnabled) {
+        val isImeVisible = WindowInsets.isImeVisible
+        if (!isImeVisible && adConfig.adsEnabled && adConfig.bannerEnabled && adConfig.searchBannerEnabled) {
             BannerAdView(
                 modifier = Modifier
                     .fillMaxWidth()

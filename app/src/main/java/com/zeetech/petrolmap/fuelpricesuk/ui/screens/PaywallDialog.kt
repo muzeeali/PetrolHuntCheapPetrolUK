@@ -1,7 +1,19 @@
 package com.zeetech.petrolmap.fuelpricesuk.ui.screens
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.zeetech.petrolmap.fuelpricesuk.billing.BillingEvent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,17 +86,52 @@ fun PaywallDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = remember(context) { context.findActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isPro by BillingManager.isProFlow.collectAsState()
     val plansState by BillingManager.plansFlow.collectAsState()
 
     var selectedPlanId by remember { mutableStateOf(BillingConstants.BASE_PLAN_YEARLY) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isRestoring by remember { mutableStateOf(false) }
+    var isPurchasing by remember { mutableStateOf(false) }
+    var showTermsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (!plansState.isStoreReady && !plansState.isLoading) {
             BillingManager.refreshPlans()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        BillingManager.eventsFlow.collect { event ->
+            when (event) {
+                is BillingEvent.PurchaseSuccess -> {
+                    isPurchasing = false
+                    statusMessage = null
+                    onDismiss()
+                }
+                is BillingEvent.PurchasePending -> {
+                    isPurchasing = false
+                    statusMessage = "Purchase is pending approval. Pro will unlock automatically once payment completes."
+                }
+                is BillingEvent.PurchaseError -> {
+                    isPurchasing = false
+                    statusMessage = event.message
+                }
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && !BillingManager.isBillingFlowActive) {
+                isPurchasing = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -112,11 +159,12 @@ fun PaywallDialog(
         BillingConstants.BASE_PLAN_MONTHLY -> monthlyPlan
         else -> null
     }
-    val canPurchase = plansState.isStoreReady && !plansState.isLoading && selectedPlan != null
-    val ctaText = if (selectedPlan?.hasFreeTrial == true) {
-        "Start ${selectedPlan.trialPeriodText ?: "Free Trial"}"
-    } else {
-        "Subscribe"
+    val canPurchase = plansState.isStoreReady && !plansState.isLoading && selectedPlan != null && !isPurchasing
+    val ctaText = when {
+        isPurchasing -> "Processing..."
+        selectedPlan?.hasFreeTrial == true -> "Start ${selectedPlan.trialPeriodText ?: "Free Trial"}"
+        !selectedPlan?.introPriceText.isNullOrBlank() -> "Start Intro Offer (${selectedPlan?.introPriceText})"
+        else -> "Subscribe"
     }
 
     Dialog(
@@ -337,15 +385,15 @@ fun PaywallDialog(
                         if (yearlyPlan != null) {
                             val yearlyPriceText = "${yearlyPlan.formattedPrice} / ${yearlyPlan.billingPeriod}"
                             val yearlyPrimaryBadge = plansState.yearlySavingsPercent?.let { "SAVE $it%" } ?: "BEST VALUE"
-                            val yearlySecondaryBadge = if (yearlyPlan.hasFreeTrial) {
-                                yearlyPlan.trialPeriodText?.takeIf { it.isNotBlank() }
-                            } else {
-                                null
+                            val yearlySecondaryBadge = when {
+                                yearlyPlan.hasFreeTrial -> yearlyPlan.trialPeriodText?.takeIf { it.isNotBlank() }
+                                !yearlyPlan.introPriceText.isNullOrBlank() -> "INTRO OFFER"
+                                else -> null
                             }
-                            val yearlySubtitle = if (yearlyPlan.hasFreeTrial) {
-                                "${yearlyPlan.trialPeriodText ?: "Free trial"}, then $yearlyPriceText"
-                            } else {
-                                "Billed annually"
+                            val yearlySubtitle = when {
+                                yearlyPlan.hasFreeTrial -> "${yearlyPlan.trialPeriodText ?: "Free trial"}, then $yearlyPriceText"
+                                !yearlyPlan.introPriceText.isNullOrBlank() -> "Intro ${yearlyPlan.introPriceText}, then $yearlyPriceText"
+                                else -> "Billed annually"
                             }
 
                             PlanSelectorCard(
@@ -368,15 +416,15 @@ fun PaywallDialog(
 
                         if (monthlyPlan != null) {
                             val monthlyPriceText = "${monthlyPlan.formattedPrice} / ${monthlyPlan.billingPeriod}"
-                            val monthlySecondaryBadge = if (monthlyPlan.hasFreeTrial) {
-                                monthlyPlan.trialPeriodText?.takeIf { it.isNotBlank() }
-                            } else {
-                                null
+                            val monthlySecondaryBadge = when {
+                                monthlyPlan.hasFreeTrial -> monthlyPlan.trialPeriodText?.takeIf { it.isNotBlank() }
+                                !monthlyPlan.introPriceText.isNullOrBlank() -> "INTRO OFFER"
+                                else -> null
                             }
-                            val monthlySubtitle = if (monthlyPlan.hasFreeTrial) {
-                                "${monthlyPlan.trialPeriodText ?: "Free trial"}, then $monthlyPriceText"
-                            } else {
-                                "Billed monthly"
+                            val monthlySubtitle = when {
+                                monthlyPlan.hasFreeTrial -> "${monthlyPlan.trialPeriodText ?: "Free trial"}, then $monthlyPriceText"
+                                !monthlyPlan.introPriceText.isNullOrBlank() -> "Intro ${monthlyPlan.introPriceText}, then $monthlyPriceText"
+                                else -> "Billed monthly"
                             }
 
                             PlanSelectorCard(
@@ -391,56 +439,6 @@ fun PaywallDialog(
                                     statusMessage = null
                                 }
                             )
-                        }
-
-                        if (yearlyPlan == null && monthlyPlan == null) {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, PetrolBorder, RoundedCornerShape(16.dp)),
-                                shape = RoundedCornerShape(16.dp),
-                                color = PetrolSurfaceElevated
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Text(
-                                        text = plansState.statusMessage ?: "No subscription plans available",
-                                        color = PetrolSecondaryText,
-                                        fontSize = 13.sp,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(PetrolBrandGreen.copy(alpha = 0.14f))
-                                            .border(
-                                                1.dp,
-                                                PetrolBrandGreen.copy(alpha = 0.45f),
-                                                RoundedCornerShape(10.dp)
-                                            )
-                                            .applePressEffect(
-                                                scaleOnPress = 0.96f,
-                                                onClick = {
-                                                    statusMessage = null
-                                                    BillingManager.refreshPlans()
-                                                }
-                                            )
-                                            .padding(horizontal = 20.dp, vertical = 9.dp)
-                                    ) {
-                                        Text(
-                                            text = "Retry",
-                                            color = PetrolBrandGreen,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -484,8 +482,12 @@ fun PaywallDialog(
                                 Modifier.applePressEffect(
                                     scaleOnPress = 0.97f,
                                     onClick = {
+                                        if (isPurchasing) return@applePressEffect
                                         if (activity != null) {
+                                            isPurchasing = true
+                                            statusMessage = null
                                             BillingManager.launchPurchase(activity, selectedPlanId) { msg ->
+                                                isPurchasing = false
                                                 statusMessage = msg
                                             }
                                         } else {
@@ -546,9 +548,24 @@ fun PaywallDialog(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Play Store auto-renewal & cancel-anytime disclosure
+                // Play Store trial-to-paid conversion, auto-renewal & cancel-anytime disclosure
+                val disclosureText = when {
+                    selectedPlan?.hasFreeTrial == true -> {
+                        val trialLabel = selectedPlan.trialPeriodText ?: "free trial"
+                        "After your $trialLabel ends, your subscription automatically converts to ${selectedPlan.formattedPrice}/${selectedPlan.billingPeriod} and renews unless cancelled at least 24 hours before the end of the period. Manage or cancel anytime in Google Play Store."
+                    }
+                    !selectedPlan?.introPriceText.isNullOrBlank() -> {
+                        "Introductory offer (${selectedPlan?.introPriceText}) automatically converts to ${selectedPlan?.formattedPrice}/${selectedPlan?.billingPeriod} and renews unless cancelled at least 24 hours before the end of the period. Manage or cancel anytime in Google Play Store."
+                    }
+                    selectedPlan != null -> {
+                        "Billed at ${selectedPlan.formattedPrice}/${selectedPlan.billingPeriod}. Subscription automatically renews unless cancelled at least 24 hours before the end of the current period. Manage or cancel anytime in Google Play Store."
+                    }
+                    else -> {
+                        "Subscription automatically renews unless cancelled at least 24 hours before the end of the current period. Manage or cancel anytime in Google Play Store."
+                    }
+                }
                 Text(
-                    text = "Subscription automatically renews unless cancelled at least 24 hours before the end of the current period. Manage or cancel anytime in Google Play Store.",
+                    text = disclosureText,
                     color = PetrolMutedText,
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
@@ -557,9 +574,90 @@ fun PaywallDialog(
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp)
                 )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Terms of Use",
+                        color = PetrolSecondaryText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { showTermsDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        text = "·",
+                        color = PetrolMutedText,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = "Privacy Policy",
+                        color = PetrolSecondaryText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                val privacyUrl = "https://zeetechsolutionspvt.blogspot.com/2026/10/petrol-map-uk-fuel-prices.html"
+                                try {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(privacyUrl)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "Unable to open Privacy Policy link.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }
+
+    if (showTermsDialog) {
+        AlertDialog(
+            onDismissRequest = { showTermsDialog = false },
+            title = {
+                Text(
+                    text = "Terms of Use",
+                    color = PetrolPrimaryText,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Petrol Map Pro subscriptions are billed through Google Play and automatically renew unless cancelled at least 24 hours before the end of the current billing period. Any unused portion of a free trial is forfeited upon purchasing a subscription. Manage or cancel anytime in Google Play Store.\n\nFuel prices are sourced via open public data under the UK Fuel Finder & CMA Open Data Scheme and should always be verified at the pump.",
+                    color = PetrolSecondaryText,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showTermsDialog = false }) {
+                    Text("Close", color = PetrolBrandGreen, fontWeight = FontWeight.Bold)
+                }
+            },
+            containerColor = PetrolSurfaceElevated,
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable

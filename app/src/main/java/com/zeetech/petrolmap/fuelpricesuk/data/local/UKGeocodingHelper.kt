@@ -1,6 +1,7 @@
 package com.zeetech.petrolmap.fuelpricesuk.data.local
 
 import com.zeetech.petrolmap.fuelpricesuk.data.model.SearchLocation
+import com.zeetech.petrolmap.fuelpricesuk.data.network.PetrolMapApiClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -11,10 +12,12 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 object UKGeocodingHelper {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient by lazy {
+        PetrolMapApiClient.sharedHttpClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun isInsideUk(lat: Double, lng: Double): Boolean {
         // Approximate UK bounding box: latitude 49.5 to 61.5, longitude -9.5 to 2.5
@@ -78,9 +81,10 @@ object UKGeocodingHelper {
 
         // 2. If it matches a UK postcode format (postcodes.io)
         val cleanPostcode = clean.replace(" ", "")
-        if (cleanPostcode.length in 2..8) {
+        if (cleanPostcode.matches(Regex("^[A-Za-z0-9]{2,8}$")) && cleanPostcode.any { it.isDigit() }) {
             try {
-                val url = "https://api.postcodes.io/postcodes/${cleanPostcode}"
+                val encodedPostcode = URLEncoder.encode(cleanPostcode, "UTF-8")
+                val url = "https://api.postcodes.io/postcodes/$encodedPostcode"
                 val request = Request.Builder()
                     .url(url)
                     .header("User-Agent", "PetrolMapUK/${com.zeetech.petrolmap.fuelpricesuk.BuildConfig.VERSION_NAME}")
@@ -95,18 +99,20 @@ object UKGeocodingHelper {
                                 val post = res.optString("postcode", clean)
                                 val adminDistrict = res.optString("admin_district", "UK")
                                 val region = res.optString("region", "")
-                                val lat = res.getDouble("latitude")
-                                val lng = res.getDouble("longitude")
+                                val lat = res.optDouble("latitude", Double.NaN)
+                                val lng = res.optDouble("longitude", Double.NaN)
 
-                                val loc = SearchLocation(
-                                    name = post,
-                                    subtitle = "$adminDistrict, $region",
-                                    latitude = lat,
-                                    longitude = lng,
-                                    isUk = true
-                                )
-                                if (results.none { it.name.equals(post, ignoreCase = true) }) {
-                                    results.add(0, loc)
+                                if (!lat.isNaN() && !lng.isNaN()) {
+                                    val loc = SearchLocation(
+                                        name = post,
+                                        subtitle = "$adminDistrict, $region",
+                                        latitude = lat,
+                                        longitude = lng,
+                                        isUk = true
+                                    )
+                                    if (results.none { it.name.equals(post, ignoreCase = true) }) {
+                                        results.add(0, loc)
+                                    }
                                 }
                             }
                         }
@@ -132,8 +138,11 @@ object UKGeocodingHelper {
                         val array = JSONArray(body)
                         for (i in 0 until array.length()) {
                             val item = array.optJSONObject(i) ?: continue
-                            val name = item.optString("name", item.optString("display_name").split(",").firstOrNull() ?: clean)
-                            val displayName = item.optString("display_name", "")
+                            val displayName = item.optString("display_name", "").trim()
+                            val rawName = if (item.isNull("name")) "" else item.optString("name", "").trim()
+                            val name = rawName.ifBlank {
+                                displayName.split(",").firstOrNull()?.trim()?.ifBlank { null } ?: clean
+                            }
                             val lat = item.optString("lat", "").toDoubleOrNull() ?: continue
                             val lng = item.optString("lon", "").toDoubleOrNull() ?: continue
 

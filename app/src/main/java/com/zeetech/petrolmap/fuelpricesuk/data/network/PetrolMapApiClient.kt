@@ -5,11 +5,15 @@ import com.zeetech.petrolmap.fuelpricesuk.data.model.SortMode
 import com.zeetech.petrolmap.fuelpricesuk.data.model.Station
 import com.zeetech.petrolmap.fuelpricesuk.data.model.StationAddress
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONException
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
+import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -42,7 +46,7 @@ object PetrolMapApiClient {
     // High-Efficiency Edge Proxy Gateway (Cloudflare Workers)
     private const val WORKER_URL = "https://petrol-hunt-api-production.petrol-hunt.workers.dev"
 
-    private val client = OkHttpClient.Builder()
+    val sharedHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
@@ -50,10 +54,10 @@ object PetrolMapApiClient {
     // Solution 3: In-Memory Client Union Caching
     // Guarantees monotonic station inclusion across radius expansion:
     // stations(2) ⊆ stations(5) ⊆ stations(10) ⊆ stations(15) ⊆ stations(20) ⊆ stations(25)
-    private val sessionStationsCache = ConcurrentHashMap<String, Station>()
-    @Volatile private var cachedAnchorLat: Double? = null
-    @Volatile private var cachedAnchorLng: Double? = null
-    @Volatile private var cachedFuel: FuelType? = null
+    private val cacheMutex = Mutex()
+    private val sessionStationsCache = mutableMapOf<FuelType, MutableMap<String, Station>>()
+    private var cachedAnchorLat: Double? = null
+    private var cachedAnchorLng: Double? = null
 
     suspend fun getNearbyStations(
         latitude: Double,
@@ -67,10 +71,11 @@ object PetrolMapApiClient {
         // Check UK coordinates: latitude 49.5 to 61.5, longitude -9.5 to 2.5
         val inUk = latitude in 49.5..61.5 && longitude in -9.5..2.5
         if (!inUk) {
-            sessionStationsCache.clear()
-            cachedAnchorLat = null
-            cachedAnchorLng = null
-            cachedFuel = null
+            cacheMutex.withLock {
+                sessionStationsCache.clear()
+                cachedAnchorLat = null
+                cachedAnchorLng = null
+            }
             return@withContext StationsResult.Success(
                 stations = emptyList(),
                 isCached = false,
@@ -83,20 +88,20 @@ object PetrolMapApiClient {
             )
         }
 
-        val anchorLat = cachedAnchorLat
-        val anchorLng = cachedAnchorLng
-        val distanceToAnchor = if (anchorLat != null && anchorLng != null) {
-            haversine(anchorLat, anchorLng, latitude, longitude)
-        } else {
-            Double.MAX_VALUE
-        }
-
-        // Reset session cache if force refresh requested, fuel type switched, or user moved beyond 25 miles
-        if (forceRefresh || cachedFuel != fuel || distanceToAnchor > 25.0) {
-            sessionStationsCache.clear()
-            cachedAnchorLat = latitude
-            cachedAnchorLng = longitude
-            cachedFuel = fuel
+        // Reset session cache if user moved beyond 25 miles from anchor
+        cacheMutex.withLock {
+            val anchorLat = cachedAnchorLat
+            val anchorLng = cachedAnchorLng
+            val distanceToAnchor = if (anchorLat != null && anchorLng != null) {
+                haversine(anchorLat, anchorLng, latitude, longitude)
+            } else {
+                Double.MAX_VALUE
+            }
+            if (distanceToAnchor > 25.0) {
+                sessionStationsCache.clear()
+                cachedAnchorLat = latitude
+                cachedAnchorLng = longitude
+            }
         }
 
         val refreshParam = if (forceRefresh) "&refresh=true" else ""
@@ -110,147 +115,176 @@ object PetrolMapApiClient {
             .build()
 
         try {
-            client.newCall(request).execute().use { response ->
+            sharedHttpClient.newCall(request).execute().use { response ->
                 val responseBody = response.body?.string()
                 val isEdgeCached = response.header("X-Edge-Cache") == "HIT"
 
-                if (response.isSuccessful && responseBody != null) {
-                    val json = JSONObject(responseBody)
-                    if (json.optBoolean("success", false)) {
-                        val isUkResp = json.optBoolean("isUk", true)
-                        if (!isUkResp) {
-                            return@withContext StationsResult.Success(
-                                stations = emptyList(),
-                                isCached = isEdgeCached,
-                                isUk = false,
-                                attribution = json.optString("attribution", "Prices sourced via Fuel Finder & CMA Open Data Scheme"),
-                                fetchedAt = json.optString("fetchedAt", ""),
-                                minPrice = null,
-                                maxPrice = null,
-                                avgPrice = null
+                if (!response.isSuccessful || responseBody == null) {
+                    return@withContext StationsResult.Error(
+                        message = "Service temporarily unavailable (HTTP ${response.code}). Please try again.",
+                        isNetworkError = false
+                    )
+                }
+
+                val json = JSONObject(responseBody)
+                if (!json.optBoolean("success", false)) {
+                    val serverMsg = json.optString("error", "").ifBlank { "Unable to load fuel prices." }
+                    return@withContext StationsResult.Error(
+                        message = serverMsg,
+                        isNetworkError = false
+                    )
+                }
+
+                val isUkResp = json.optBoolean("isUk", true)
+                if (!isUkResp) {
+                    return@withContext StationsResult.Success(
+                        stations = emptyList(),
+                        isCached = isEdgeCached,
+                        isUk = false,
+                        attribution = json.optString("attribution", "Prices sourced via Fuel Finder & CMA Open Data Scheme"),
+                        fetchedAt = json.optString("fetchedAt", ""),
+                        minPrice = null,
+                        maxPrice = null,
+                        avgPrice = null
+                    )
+                }
+
+                val incomingStations = parseStationsArray(json.optJSONArray("stations"), fuel)
+
+                // Synchronized union merge + radius filter
+                val candidateStations = cacheMutex.withLock {
+                    val fuelCache = sessionStationsCache.getOrPut(fuel) { mutableMapOf() }
+                    if (forceRefresh) {
+                        fuelCache.clear()
+                        cachedAnchorLat = latitude
+                        cachedAnchorLng = longitude
+                    }
+
+                    for (st in incomingStations) {
+                        val key = if (st.slug.isNotBlank()) st.slug else "${st.latitude}_${st.longitude}"
+                        val existing = fuelCache[key]
+                        if (existing == null) {
+                            fuelCache[key] = st
+                        } else {
+                            val mergedPrices = existing.prices.toMutableMap().apply { putAll(st.prices) }
+                            val mergedDates = existing.fuelUpdatedDates.toMutableMap().apply { putAll(st.fuelUpdatedDates) }
+                            fuelCache[key] = st.copy(
+                                prices = mergedPrices,
+                                fuelUpdatedDates = mergedDates
                             )
                         }
+                    }
 
-                        val incomingStations = parseStationsArray(json.optJSONArray("stations"), fuel)
-
-                        // Union merge: insert new stations and update existing entries with latest prices/timestamps
-                        for (st in incomingStations) {
-                            val key = if (st.slug.isNotBlank()) st.slug else "${st.latitude}_${st.longitude}"
-                            val existing = sessionStationsCache[key]
-                            if (existing == null) {
-                                sessionStationsCache[key] = st
-                            } else {
-                                val mergedPrices = existing.prices.toMutableMap().apply { putAll(st.prices) }
-                                val mergedDates = existing.fuelUpdatedDates.toMutableMap().apply { putAll(st.fuelUpdatedDates) }
-                                sessionStationsCache[key] = st.copy(
-                                    prices = mergedPrices,
-                                    fuelUpdatedDates = mergedDates
-                                )
-                            }
+                    fuelCache.values.mapNotNull { st ->
+                        val dist = haversine(latitude, longitude, st.latitude, st.longitude)
+                        if (dist <= radiusMiles + 0.05) {
+                            st.copy(distanceMiles = Math.round(dist * 10.0) / 10.0)
+                        } else {
+                            null
                         }
-
-                        // Filter cumulative union cache for all stations strictly within the requested radius
-                        val candidateStations = sessionStationsCache.values.mapNotNull { st ->
-                            val dist = haversine(latitude, longitude, st.latitude, st.longitude)
-                            if (dist <= radiusMiles + 0.05) {
-                                st.copy(distanceMiles = Math.round(dist * 10.0) / 10.0)
-                            } else {
-                                null
-                            }
-                        }
-
-                        // Deterministic sorting matching requested SortMode
-                        val sortedStations = when (sort) {
-                            SortMode.CHEAPEST -> candidateStations.sortedWith(
-                                compareBy<Station> { it.price }.thenBy { it.distanceMiles }
-                            )
-                            SortMode.NEAREST -> candidateStations.sortedWith(
-                                compareBy<Station> { it.distanceMiles }.thenBy { it.price }
-                            )
-                            SortMode.LATEST -> candidateStations.sortedWith(
-                                compareByDescending<Station> { st ->
-                                    parseTimestampToEpoch(st.fuelUpdatedDates[fuel.code] ?: st.updatedAt)
-                                }.thenBy { it.price }
-                            )
-                        }
-
-                        val validPrices = sortedStations.map { it.price }.filter { it > 0.0 }
-                        val minPrice = validPrices.minOrNull()
-                        val maxPrice = validPrices.maxOrNull()
-                        val avgPrice = if (validPrices.isNotEmpty()) {
-                            Math.round((validPrices.sum() / validPrices.size) * 10.0) / 10.0
-                        } else null
-
-                        return@withContext StationsResult.Success(
-                            stations = sortedStations,
-                            isCached = isEdgeCached,
-                            isUk = true,
-                            attribution = json.optString("attribution", "Prices sourced via Fuel Finder & CMA Open Data Scheme"),
-                            fetchedAt = json.optString("fetchedAt", ""),
-                            minPrice = minPrice,
-                            maxPrice = maxPrice,
-                            avgPrice = avgPrice
-                        )
                     }
                 }
+
+                // Deterministic sorting matching requested SortMode
+                val sortedStations = when (sort) {
+                    SortMode.CHEAPEST -> candidateStations.sortedWith(
+                        compareBy<Station> { it.price }.thenBy { it.distanceMiles }
+                    )
+                    SortMode.NEAREST -> candidateStations.sortedWith(
+                        compareBy<Station> { it.distanceMiles }.thenBy { it.price }
+                    )
+                    SortMode.LATEST -> candidateStations.sortedWith(
+                        compareByDescending<Station> { st ->
+                            parseTimestampToEpoch(st.fuelUpdatedDates[fuel.code] ?: st.updatedAt)
+                        }.thenBy { it.price }
+                    )
+                }
+
+                val validPrices = sortedStations.map { it.price }.filter { it > 0.0 }
+                val minPrice = validPrices.minOrNull()
+                val maxPrice = validPrices.maxOrNull()
+                val avgPrice = if (validPrices.isNotEmpty()) {
+                    Math.round((validPrices.sum() / validPrices.size) * 10.0) / 10.0
+                } else null
+
+                return@withContext StationsResult.Success(
+                    stations = sortedStations,
+                    isCached = isEdgeCached,
+                    isUk = true,
+                    attribution = json.optString("attribution", "Prices sourced via Fuel Finder & CMA Open Data Scheme"),
+                    fetchedAt = json.optString("fetchedAt", ""),
+                    minPrice = minPrice,
+                    maxPrice = maxPrice,
+                    avgPrice = avgPrice
+                )
             }
-        } catch (_: Exception) {
+        } catch (_: IOException) {
             // If network request failed but we have stations in session cache for this radius, serve them
-            if (sessionStationsCache.isNotEmpty()) {
-                val candidateStations = sessionStationsCache.values.mapNotNull { st ->
+            val candidateStations = cacheMutex.withLock {
+                sessionStationsCache[fuel]?.values?.mapNotNull { st ->
                     val dist = haversine(latitude, longitude, st.latitude, st.longitude)
                     if (dist <= radiusMiles + 0.05) {
                         st.copy(distanceMiles = Math.round(dist * 10.0) / 10.0)
                     } else {
                         null
                     }
-                }
-                if (candidateStations.isNotEmpty()) {
-                    val sortedStations = when (sort) {
-                        SortMode.CHEAPEST -> candidateStations.sortedWith(
-                            compareBy<Station> { it.price }.thenBy { it.distanceMiles }
-                        )
-                        SortMode.NEAREST -> candidateStations.sortedWith(
-                            compareBy<Station> { it.distanceMiles }.thenBy { it.price }
-                        )
-                        SortMode.LATEST -> candidateStations.sortedWith(
-                            compareByDescending<Station> { st ->
-                                parseTimestampToEpoch(st.fuelUpdatedDates[fuel.code] ?: st.updatedAt)
-                            }.thenBy { it.price }
-                        )
-                    }
-                    val validPrices = sortedStations.map { it.price }.filter { it > 0.0 }
-                    return@withContext StationsResult.Success(
-                        stations = sortedStations,
-                        isCached = true,
-                        isUk = true,
-                        attribution = "Prices sourced via Fuel Finder & CMA Open Data Scheme",
-                        fetchedAt = "",
-                        minPrice = validPrices.minOrNull(),
-                        maxPrice = validPrices.maxOrNull(),
-                        avgPrice = if (validPrices.isNotEmpty()) Math.round((validPrices.sum() / validPrices.size) * 10.0) / 10.0 else null
+                } ?: emptyList()
+            }
+            if (candidateStations.isNotEmpty()) {
+                val sortedStations = when (sort) {
+                    SortMode.CHEAPEST -> candidateStations.sortedWith(
+                        compareBy<Station> { it.price }.thenBy { it.distanceMiles }
+                    )
+                    SortMode.NEAREST -> candidateStations.sortedWith(
+                        compareBy<Station> { it.distanceMiles }.thenBy { it.price }
+                    )
+                    SortMode.LATEST -> candidateStations.sortedWith(
+                        compareByDescending<Station> { st ->
+                            parseTimestampToEpoch(st.fuelUpdatedDates[fuel.code] ?: st.updatedAt)
+                        }.thenBy { it.price }
                     )
                 }
+                val validPrices = sortedStations.map { it.price }.filter { it > 0.0 }
+                return@withContext StationsResult.Success(
+                    stations = sortedStations,
+                    isCached = true,
+                    isUk = true,
+                    attribution = "Prices sourced via Fuel Finder & CMA Open Data Scheme",
+                    fetchedAt = "",
+                    minPrice = validPrices.minOrNull(),
+                    maxPrice = validPrices.maxOrNull(),
+                    avgPrice = if (validPrices.isNotEmpty()) Math.round((validPrices.sum() / validPrices.size) * 10.0) / 10.0 else null
+                )
             }
+            return@withContext StationsResult.Error(
+                message = "Couldn't update fuel prices. Check your connection.",
+                isNetworkError = true
+            )
+        } catch (_: JSONException) {
+            return@withContext StationsResult.Error(
+                message = "Received invalid response from server.",
+                isNetworkError = false
+            )
+        } catch (_: Exception) {
+            return@withContext StationsResult.Error(
+                message = "Couldn't update fuel prices. Please try again.",
+                isNetworkError = false
+            )
         }
-
-        StationsResult.Error(
-            message = "Couldn't update fuel prices. Check your connection.",
-            isNetworkError = true
-        )
     }
 
     suspend fun fetchStationLiveDetails(slug: String): LiveForecourtDetails? = withContext(Dispatchers.IO) {
         if (slug.isBlank()) return@withContext null
 
         try {
-            val workerUrl = "$WORKER_URL/v1/station?slug=${slug}"
+            val encodedSlug = URLEncoder.encode(slug, "UTF-8")
+            val workerUrl = "$WORKER_URL/v1/station?slug=$encodedSlug"
             val req = Request.Builder()
                 .url(workerUrl)
                 .header("User-Agent", "PetrolMapUK/${com.zeetech.petrolmap.fuelpricesuk.BuildConfig.VERSION_NAME} (Android Mobile App; en-GB)")
                 .header("Accept", "application/json")
                 .build()
-            client.newCall(req).execute().use { resp ->
+            sharedHttpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string()
                 if (resp.isSuccessful && body != null) {
                     val json = JSONObject(body)
@@ -384,14 +418,34 @@ object PetrolMapApiClient {
                 .trim()
 
             if (cleaned.contains("T")) {
-                val isoCleaned = if (cleaned.endsWith("Z")) cleaned.substring(0, cleaned.length - 1) else cleaned
-                val format = if (isoCleaned.contains(".")) {
-                    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", java.util.Locale.US)
-                } else {
-                    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+                val isoRegex = Regex("""^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$""")
+                val isoMatch = isoRegex.matchEntire(cleaned)
+                if (isoMatch != null) {
+                    val year = isoMatch.groupValues[1].toInt()
+                    val month = isoMatch.groupValues[2].toInt() - 1
+                    val day = isoMatch.groupValues[3].toInt()
+                    val hour = isoMatch.groupValues[4].toInt()
+                    val min = isoMatch.groupValues[5].toInt()
+                    val sec = isoMatch.groupValues[6].toInt()
+                    val fracStr = isoMatch.groupValues[7]
+                    val millis = if (fracStr.isNotEmpty()) {
+                        fracStr.take(3).padEnd(3, '0').toInt()
+                    } else 0
+                    val tzStr = isoMatch.groupValues[8]
+                    val offsetMillis = if (tzStr.isEmpty() || tzStr == "Z") {
+                        0L
+                    } else {
+                        val sign = if (tzStr[0] == '-') -1 else 1
+                        val digits = tzStr.substring(1).replace(":", "")
+                        val tzHours = digits.substring(0, 2).toInt()
+                        val tzMins = digits.substring(2, 4).toInt()
+                        sign * ((tzHours * 60L + tzMins) * 60_000L)
+                    }
+                    val calendar = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+                    calendar.set(year, month, day, hour, min, sec)
+                    calendar.set(java.util.Calendar.MILLISECOND, millis)
+                    return calendar.timeInMillis - offsetMillis
                 }
-                format.timeZone = java.util.TimeZone.getTimeZone("UTC")
-                return format.parse(isoCleaned)?.time ?: 0L
             }
 
             val regex = Regex("(\\d{1,2})/(\\d{1,2})/(\\d{2,4})(?:\\s+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?")

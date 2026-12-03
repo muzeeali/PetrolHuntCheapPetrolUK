@@ -114,9 +114,10 @@ fun StationCard(
 
             Spacer(modifier = Modifier.height(3.dp))
 
-            val addressPart = station.address.line1.ifEmpty { station.address.postcode }
+            val addressPart = station.address.line1.ifBlank { station.address.postcode }.trim()
+            val distanceText = "${String.format(java.util.Locale.US, "%.1f", station.distanceMiles)} mi away"
             Text(
-                text = "${String.format(java.util.Locale.US, "%.1f", station.distanceMiles)} mi away · $addressPart",
+                text = if (addressPart.isNotEmpty()) "$distanceText · $addressPart" else distanceText,
                 color = PetrolSecondaryText,
                 fontSize = 12.sp,
                 maxLines = 1,
